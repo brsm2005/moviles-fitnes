@@ -5,6 +5,7 @@ import '../../features/auth/data/repositories/auth_repository_impl.dart';
 import '../../features/auth/domain/repositories/auth_repository.dart';
 import '../../features/auth/domain/usecases/authenticate_user.dart';
 import '../../features/auth/presentation/bloc/auth_bloc.dart';
+import '../../features/tracking/data/datasources/gps_datasource.dart';
 import '../platform/biometric_api.g.dart';
 
 final GetIt sl = GetIt.instance;
@@ -38,6 +39,13 @@ Future<void> initDependencies() async {
   if (!sl.isRegistered<AuthBloc>()) {
     sl.registerFactory<AuthBloc>(
       () => AuthBloc(authenticateUser: sl()),
+    );
+  }
+
+  // Feature: Tracking (GPS con geolocator)
+  if (!sl.isRegistered<GpsDataSource>()) {
+    sl.registerLazySingleton<GpsDataSource>(
+      () => const GpsDataSourceImpl(),
     );
   }
 }
