@@ -452,7 +452,7 @@ void main() {
         final authBloc = AuthBloc(
           authenticateUser: AuthenticateUser(_StubAuthRepository()),
         );
-        final t0 = DateTime(2026, 6, 15, 8, 0, 0);
+        final t0 = DateTime.now();
         final gpsDataSource = _FakeGpsDataSource(
           initialPoint: LocationPoint(
             latitude: 0.0,

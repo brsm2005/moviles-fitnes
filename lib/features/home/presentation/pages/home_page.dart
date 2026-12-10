@@ -92,10 +92,16 @@ class _HomePageState extends State<HomePage> {
     }
 
     final int gpsDurationSeconds = _currentRoute.duration.inSeconds;
+    final int routeStartElapsedSeconds = _currentRoute.startTime != null
+        ? max(0, now.difference(_currentRoute.startTime!).inSeconds)
+        : 0;
     final int sensorDurationSeconds = activityState.sessionStartedAt != null
         ? max(0, now.difference(activityState.sessionStartedAt!).inSeconds)
         : 0;
-    final int totalDurationSeconds = max(gpsDurationSeconds, sensorDurationSeconds);
+    final int totalDurationSeconds = max(
+      max(gpsDurationSeconds, routeStartElapsedSeconds),
+      sensorDurationSeconds,
+    );
 
     final double routeCalories = _currentRoute.estimatedCalories;
     final double stepCalories = activityState.stepData.estimatedCalories;
