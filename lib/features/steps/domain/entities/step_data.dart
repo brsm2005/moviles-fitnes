@@ -26,17 +26,14 @@ class StepData extends Equatable {
   final int stepCount;
   final ActivityType activityType;
   final double magnitude;
-  final double? _estimatedCalories;
+  final double estimatedCalories;
 
   const StepData({
     required this.stepCount,
     required this.activityType,
     this.magnitude = 0.0,
     double? estimatedCalories,
-  }) : _estimatedCalories = estimatedCalories;
-
-  /// Calorías estimadas quemadas (~0.04 kcal por paso si no se proporciona un valor).
-  double get estimatedCalories => _estimatedCalories ?? stepCount * 0.04;
+  }) : estimatedCalories = estimatedCalories ?? stepCount * 0.04;
 
   StepData copyWith({
     int? stepCount,
@@ -44,11 +41,13 @@ class StepData extends Equatable {
     double? magnitude,
     double? estimatedCalories,
   }) {
+    final int nextSteps = stepCount ?? this.stepCount;
     return StepData(
-      stepCount: stepCount ?? this.stepCount,
+      stepCount: nextSteps,
       activityType: activityType ?? this.activityType,
       magnitude: magnitude ?? this.magnitude,
-      estimatedCalories: estimatedCalories ?? _estimatedCalories,
+      estimatedCalories: estimatedCalories ??
+          (stepCount != null ? nextSteps * 0.04 : this.estimatedCalories),
     );
   }
 
