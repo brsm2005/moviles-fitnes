@@ -1,6 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/di/injection_container.dart';
+import 'features/auth/presentation/bloc/auth_bloc.dart';
+import 'features/auth/presentation/bloc/auth_event.dart';
+import 'features/auth/presentation/bloc/auth_state.dart';
+import 'features/auth/presentation/pages/login_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -9,18 +14,35 @@ Future<void> main() async {
 }
 
 class FitnessTrackerApp extends StatelessWidget {
-  const FitnessTrackerApp({super.key});
+  final AuthBloc? authBloc;
+
+  const FitnessTrackerApp({
+    super.key,
+    this.authBloc,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Fitness Tracker',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        useMaterial3: true,
+    final bloc = authBloc;
+    return BlocProvider<AuthBloc>(
+      create: (_) =>
+          (bloc ?? sl<AuthBloc>())..add(const CheckBiometricAvailability()),
+      child: MaterialApp(
+        title: 'Fitness Tracker',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+          useMaterial3: true,
+        ),
+        home: BlocBuilder<AuthBloc, AuthState>(
+          builder: (context, state) {
+            if (state is AuthAuthenticated) {
+              return const _HomePlaceholderPage();
+            }
+            return const LoginPage();
+          },
+        ),
       ),
-      home: const _HomePlaceholderPage(),
     );
   }
 }
@@ -33,6 +55,15 @@ class _HomePlaceholderPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Fitness Tracker'),
+        actions: [
+          IconButton(
+            tooltip: 'Cerrar sesión',
+            icon: const Icon(Icons.logout),
+            onPressed: () {
+              context.read<AuthBloc>().add(const LogoutRequested());
+            },
+          ),
+        ],
       ),
       body: const Center(
         child: Text('Fitness Tracker - Clean Architecture & BLoC'),
