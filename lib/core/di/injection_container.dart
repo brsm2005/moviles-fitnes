@@ -5,8 +5,13 @@ import '../../features/auth/data/repositories/auth_repository_impl.dart';
 import '../../features/auth/domain/repositories/auth_repository.dart';
 import '../../features/auth/domain/usecases/authenticate_user.dart';
 import '../../features/auth/presentation/bloc/auth_bloc.dart';
+import '../../features/steps/data/datasources/accelerometer_datasource.dart';
+import '../../features/steps/data/repositories/sensor_repository_impl.dart';
+import '../../features/steps/domain/repositories/sensor_repository.dart';
+import '../../features/steps/presentation/bloc/activity_bloc.dart';
 import '../../features/tracking/data/datasources/gps_datasource.dart';
 import '../platform/biometric_api.g.dart';
+import '../services/tts_service.dart';
 
 final GetIt sl = GetIt.instance;
 
@@ -39,6 +44,33 @@ Future<void> initDependencies() async {
   if (!sl.isRegistered<AuthBloc>()) {
     sl.registerFactory<AuthBloc>(
       () => AuthBloc(authenticateUser: sl()),
+    );
+  }
+
+  // Core Services (TTS con flutter_tts)
+  if (!sl.isRegistered<TtsService>()) {
+    sl.registerLazySingleton<TtsService>(() => TtsService());
+  }
+
+  // Feature: Steps / Sensors (Acelerómetro con sensors_plus + caídas)
+  if (!sl.isRegistered<AccelerometerDataSource>()) {
+    sl.registerLazySingleton<AccelerometerDataSource>(
+      () => AccelerometerDataSourceImpl(),
+    );
+  }
+
+  if (!sl.isRegistered<SensorRepository>()) {
+    sl.registerLazySingleton<SensorRepository>(
+      () => SensorRepositoryImpl(accelerometerDataSource: sl()),
+    );
+  }
+
+  if (!sl.isRegistered<ActivityBloc>()) {
+    sl.registerFactory<ActivityBloc>(
+      () => ActivityBloc(
+        sensorRepository: sl(),
+        ttsService: sl(),
+      ),
     );
   }
 

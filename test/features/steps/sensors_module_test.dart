@@ -1,0 +1,538 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+
+import 'package:fitness_tracker/core/services/tts_service.dart';
+import 'package:fitness_tracker/features/steps/data/datasources/accelerometer_datasource.dart';
+import 'package:fitness_tracker/features/steps/data/repositories/sensor_repository_impl.dart';
+import 'package:fitness_tracker/features/steps/domain/entities/step_data.dart';
+import 'package:fitness_tracker/features/steps/presentation/bloc/activity_bloc.dart';
+import 'package:fitness_tracker/features/steps/presentation/bloc/activity_event.dart';
+import 'package:fitness_tracker/features/steps/presentation/widgets/activity_monitor_widget.dart';
+import 'package:fitness_tracker/features/steps/presentation/widgets/fall_alert_dialog.dart';
+
+class _RecordingTtsService extends TtsService {
+  final List<String> spokenMessages = <String>[];
+  int stopCount = 0;
+  int initializeCount = 0;
+
+  _RecordingTtsService() : super();
+
+  @override
+  Future<void> initialize() async {
+    initializeCount += 1;
+  }
+
+  @override
+  Future<void> speak(String text, {bool interrupt = false}) async {
+    if (interrupt) {
+      stopCount += 1;
+    }
+    spokenMessages.add(text);
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount += 1;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('AccelerometerDataSourceImpl - Magnitud y Promedio Móvil', () {
+    test('calcula la magnitud resultante M = sqrt(x^2 + y^2 + z^2)', () {
+      expect(
+        AccelerometerDataSourceImpl.calculateMagnitude(3.0, 4.0, 12.0),
+        closeTo(13.0, 1e-9),
+      );
+      expect(
+        AccelerometerDataSourceImpl.calculateMagnitude(0.0, 9.81, 0.0),
+        closeTo(9.81, 1e-9),
+      );
+    });
+
+    test('aplica un promedio móvil exacto de 10 muestras', () {
+      final dataSource = AccelerometerDataSourceImpl();
+      final t0 = DateTime(2026, 1, 1, 8, 0, 0);
+
+      // 10 muestras constantes de magnitud 10.0 m/s² -> promedio = 10.0.
+      StepData? last;
+      for (int i = 0; i < 10; i++) {
+        last = dataSource.processEvent(
+          AccelerometerEvent(0.0, 10.0, 0.0, t0.add(Duration(milliseconds: i * 100))),
+        );
+      }
+      expect(last!.magnitude, closeTo(10.0, 1e-6));
+
+      // Muestra 11 con magnitud 20.0 m/s² -> ventana [10x9, 20] -> promedio = 11.0.
+      final eleventh = dataSource.processEvent(
+        AccelerometerEvent(0.0, 20.0, 0.0, t0.add(const Duration(milliseconds: 1000))),
+      );
+      expect(eleventh.magnitude, closeTo(11.0, 1e-6));
+    });
+
+    test('clasifica stationary (<10.5), walking (10.5-13.5) y running (>13.5)', () {
+      expect(
+        AccelerometerDataSourceImpl.classifyMagnitude(9.8),
+        ActivityType.stationary,
+      );
+      expect(
+        AccelerometerDataSourceImpl.classifyMagnitude(10.49),
+        ActivityType.stationary,
+      );
+      expect(
+        AccelerometerDataSourceImpl.classifyMagnitude(10.5),
+        ActivityType.walking,
+      );
+      expect(
+        AccelerometerDataSourceImpl.classifyMagnitude(12.0),
+        ActivityType.walking,
+      );
+      expect(
+        AccelerometerDataSourceImpl.classifyMagnitude(13.5),
+        ActivityType.walking,
+      );
+      expect(
+        AccelerometerDataSourceImpl.classifyMagnitude(13.51),
+        ActivityType.running,
+      );
+      expect(
+        AccelerometerDataSourceImpl.classifyMagnitude(18.0),
+        ActivityType.running,
+      );
+    });
+  });
+
+  group('AccelerometerDataSourceImpl - Debounce 1.5s y >= 3 muestras consecutivas', () {
+    test('ignora cambios con menos de 3 muestras consecutivas aunque pasen >= 1.5s', () {
+      final dataSource = AccelerometerDataSourceImpl();
+      final t0 = DateTime(2026, 1, 1, 8, 0, 0);
+
+      // Muestra 1 en walking (12.0 m/s²).
+      final s1 = dataSource.processEvent(
+        AccelerometerEvent(0.0, 12.0, 0.0, t0),
+      );
+      expect(s1.activityType, ActivityType.stationary);
+
+      // Muestra 2 en walking tras 2.0s (solo 2 muestras consecutivas < 3).
+      final s2 = dataSource.processEvent(
+        AccelerometerEvent(0.0, 12.0, 0.0, t0.add(const Duration(milliseconds: 2000))),
+      );
+      expect(s2.activityType, ActivityType.stationary);
+
+      // Muestra 3 en walking tras 2.1s (3 muestras consecutivas y >= 1.5s -> confirma).
+      final s3 = dataSource.processEvent(
+        AccelerometerEvent(0.0, 12.0, 0.0, t0.add(const Duration(milliseconds: 2100))),
+      );
+      expect(s3.activityType, ActivityType.walking);
+    });
+
+    test('ignora ráfagas con >= 3 muestras consecutivas si duran menos de 1.5s', () {
+      final dataSource = AccelerometerDataSourceImpl();
+      final t0 = DateTime(2026, 1, 1, 8, 0, 0);
+
+      // 6 muestras de 12.0 m/s² en 1.0 segundo (< 1.5s): no debe confirmar walking.
+      StepData? latest;
+      for (int i = 0; i < 6; i++) {
+        latest = dataSource.processEvent(
+          AccelerometerEvent(0.0, 12.0, 0.0, t0.add(Duration(milliseconds: i * 200))),
+        );
+      }
+      expect(latest!.activityType, ActivityType.stationary);
+
+      // Al llegar a 1.6s sostenidos en walking, confirma el cambio.
+      final confirmed = dataSource.processEvent(
+        AccelerometerEvent(0.0, 12.0, 0.0, t0.add(const Duration(milliseconds: 1600))),
+      );
+      expect(confirmed.activityType, ActivityType.walking);
+    });
+
+    test('transiciona stationary -> walking -> running -> stationary a través del stream', () async {
+      final controller = StreamController<AccelerometerEvent>.broadcast();
+      final dataSource = AccelerometerDataSourceImpl(
+        accelerometerStreamFactory: () => controller.stream,
+      );
+
+      final emitted = <StepData>[];
+      final sub = dataSource.getStepDataStream().listen(emitted.add);
+
+      var t = DateTime(2026, 1, 1, 8, 0, 0);
+      void emitBurst(double y, int count, int stepMs) {
+        for (int i = 0; i < count; i++) {
+          t = t.add(Duration(milliseconds: stepMs));
+          controller.add(AccelerometerEvent(0.0, y, 0.0, t));
+        }
+      }
+
+      // 1. Reposo inicial (9.8 m/s²).
+      emitBurst(9.8, 10, 100);
+      await Future<void>.delayed(Duration.zero);
+      expect(emitted.last.activityType, ActivityType.stationary);
+
+      // 2. Caminar (12.0 m/s² sostenido por > 1.5s tras estabilizar ventana móvil).
+      emitBurst(12.0, 15, 200);
+      await Future<void>.delayed(Duration.zero);
+      expect(emitted.last.activityType, ActivityType.walking);
+
+      // 3. Correr (16.0 m/s² sostenido por > 1.5s).
+      emitBurst(16.0, 15, 200);
+      await Future<void>.delayed(Duration.zero);
+      expect(emitted.last.activityType, ActivityType.running);
+
+      // 4. Volver a reposo (9.8 m/s² sostenido por > 1.5s).
+      emitBurst(9.8, 20, 200);
+      await Future<void>.delayed(Duration.zero);
+      expect(emitted.last.activityType, ActivityType.stationary);
+
+      await sub.cancel();
+      await controller.close();
+    });
+  });
+
+  group('AccelerometerDataSourceImpl - Detección de Caídas', () {
+    test('detecta caída tras impacto > 24 m/s² seguido de cambio brusco de orientación e inmovilidad', () {
+      final dataSource = AccelerometerDataSourceImpl();
+      final t0 = DateTime(2026, 1, 1, 9, 0, 0);
+
+      // Orientación inicial vertical: gravedad en eje Y (0, 9.8, 0).
+      dataSource.processEvent(AccelerometerEvent(0.0, 9.8, 0.0, t0));
+
+      // Impacto brusco > 24 m/s² (28.0 m/s²).
+      final impact = dataSource.processEvent(
+        AccelerometerEvent(0.0, 28.0, 0.0, t0.add(const Duration(milliseconds: 200))),
+      );
+      expect(impact.activityType, isNot(ActivityType.fall));
+      expect(dataSource.hasPendingFallVerification, isTrue);
+
+      // Post-impacto: teléfono en horizontal (0, 0, 9.8) -> cambio de 90° e inmóvil 600 ms.
+      final post1 = dataSource.processEvent(
+        AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 400))),
+      );
+      expect(post1.activityType, isNot(ActivityType.fall));
+
+      final post2 = dataSource.processEvent(
+        AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 1000))),
+      );
+      expect(post2.activityType, ActivityType.fall);
+    });
+
+    test('detecta caída tras impacto > 24 m/s² seguido de inmovilidad sostenida (1s)', () {
+      final dataSource = AccelerometerDataSourceImpl();
+      final t0 = DateTime(2026, 1, 1, 9, 0, 0);
+
+      // Orientación inicial (0, 9.8, 0).
+      dataSource.processEvent(AccelerometerEvent(0.0, 9.8, 0.0, t0));
+
+      // Impacto brusco de 26 m/s².
+      dataSource.processEvent(
+        AccelerometerEvent(0.0, 26.0, 0.0, t0.add(const Duration(milliseconds: 100))),
+      );
+
+      // Inmovilidad en la misma orientación durante >= 1.0s (>= 3 muestras).
+      dataSource.processEvent(
+        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 300))),
+      );
+      dataSource.processEvent(
+        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 800))),
+      );
+      final confirmed = dataSource.processEvent(
+        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 1400))),
+      );
+
+      expect(confirmed.activityType, ActivityType.fall);
+    });
+
+    test('filtra sacudidas falsas cuando el movimiento continúa tras el impacto', () {
+      final dataSource = AccelerometerDataSourceImpl();
+      final t0 = DateTime(2026, 1, 1, 9, 0, 0);
+
+      dataSource.processEvent(AccelerometerEvent(0.0, 9.8, 0.0, t0));
+
+      // Pico de sacudida > 24 m/s².
+      dataSource.processEvent(
+        AccelerometerEvent(0.0, 27.0, 0.0, t0.add(const Duration(milliseconds: 100))),
+      );
+
+      // Sigue agitando / moviéndose sin periodo de inmovilidad durante > 3s.
+      bool fallDetected = false;
+      for (int i = 1; i <= 12; i++) {
+        final mag = i.isEven ? 16.5 : 14.0;
+        final result = dataSource.processEvent(
+          AccelerometerEvent(0.0, mag, 0.0, t0.add(Duration(milliseconds: 100 + i * 300))),
+        );
+        if (result.activityType == ActivityType.fall) {
+          fallDetected = true;
+        }
+      }
+
+      expect(fallDetected, isFalse);
+      expect(dataSource.hasPendingFallVerification, isFalse);
+    });
+  });
+
+  group('TtsService con flutter_tts', () {
+    const MethodChannel ttsChannel = MethodChannel('flutter_tts');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ttsChannel, null);
+    });
+
+    test('configura idioma en es-ES o hace fallback a es-MX y evita anuncios repetitivos', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ttsChannel, (MethodCall call) async {
+        calls.add(call);
+        if (call.method == 'isLanguageAvailable') {
+          // Simular es-ES no disponible y es-MX disponible.
+          return call.arguments == 'es-MX' ? 1 : 0;
+        }
+        return 1;
+      });
+
+      final tts = TtsService();
+      await tts.initialize();
+
+      expect(tts.isInitialized, isTrue);
+      expect(tts.activeLanguage, 'es-MX');
+      expect(
+        calls.any((c) => c.method == 'setLanguage' && c.arguments == 'es-MX'),
+        isTrue,
+      );
+
+      // Anunciar walking -> habla 'Estás caminando'.
+      final firstWalk = await tts.announceActivityChange(ActivityType.walking);
+      expect(firstWalk, isTrue);
+
+      // Repetir walking -> no debe hablar de nuevo.
+      final duplicateWalk = await tts.announceActivityChange(ActivityType.walking);
+      expect(duplicateWalk, isFalse);
+
+      // Cambiar a running -> habla 'Estás corriendo'.
+      final run = await tts.announceActivityChange(ActivityType.running);
+      expect(run, isTrue);
+
+      // Cambiar a stationary -> habla 'Has dejado de moverte'.
+      final stop = await tts.announceActivityChange(ActivityType.stationary);
+      expect(stop, isTrue);
+
+      // Caída -> habla 'Se ha detectado una caída, ¿estás bien?'.
+      await tts.announceFallAlert();
+
+      final spokenTexts = calls
+          .where((c) => c.method == 'speak')
+          .map((c) => c.arguments is Map ? (c.arguments as Map)['text'] : c.arguments)
+          .toList();
+
+      expect(spokenTexts, <dynamic>[
+        'Estás caminando',
+        'Estás corriendo',
+        'Has dejado de moverte',
+        'Se ha detectado una caída, ¿estás bien?',
+      ]);
+    });
+  });
+
+  group('ActivityBloc, ActivityMonitorWidget y FallAlertDialog', () {
+    test('anuncia por voz cada cambio estable de actividad sin repetir', () async {
+      final controller = StreamController<AccelerometerEvent>.broadcast();
+      final dataSource = AccelerometerDataSourceImpl(
+        accelerometerStreamFactory: () => controller.stream,
+      );
+      final tts = _RecordingTtsService();
+      final bloc = ActivityBloc(
+        sensorRepository: SensorRepositoryImpl(
+          accelerometerDataSource: dataSource,
+        ),
+        ttsService: tts,
+      );
+
+      bloc.add(const StartActivityMonitoring());
+      await Future<void>.delayed(Duration.zero);
+
+      var t = DateTime(2026, 1, 1, 8, 0, 0);
+      Future<void> emitBurst(double y, int count, int stepMs) async {
+        for (int i = 0; i < count; i++) {
+          t = t.add(Duration(milliseconds: stepMs));
+          controller.add(AccelerometerEvent(0.0, y, 0.0, t));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      // Reposo inicial -> no debe anunciar aún porque no hubo cambio.
+      await emitBurst(9.8, 10, 100);
+      expect(tts.spokenMessages, isEmpty);
+
+      // Cambio estable a caminando -> 'Estás caminando' una sola vez.
+      await emitBurst(12.0, 15, 200);
+      await emitBurst(12.0, 5, 200);
+      expect(tts.spokenMessages, <String>['Estás caminando']);
+
+      // Cambio estable a corriendo -> 'Estás corriendo'.
+      await emitBurst(16.0, 15, 200);
+      expect(tts.spokenMessages, <String>['Estás caminando', 'Estás corriendo']);
+
+      // Regreso estable a reposo -> 'Has dejado de moverte'.
+      await emitBurst(9.8, 20, 200);
+      expect(
+        tts.spokenMessages,
+        <String>[
+          'Estás caminando',
+          'Estás corriendo',
+          'Has dejado de moverte',
+        ],
+      );
+
+      await bloc.close();
+      await controller.close();
+    });
+
+    testWidgets(
+      'abre AlertDialog no descartable al detectar caída, pronuncia alerta y cierra al confirmar',
+      (WidgetTester tester) async {
+        final controller = StreamController<AccelerometerEvent>.broadcast();
+        final dataSource = AccelerometerDataSourceImpl(
+          accelerometerStreamFactory: () => controller.stream,
+        );
+        final tts = _RecordingTtsService();
+        final bloc = ActivityBloc(
+          sensorRepository: SensorRepositoryImpl(
+            accelerometerDataSource: dataSource,
+          ),
+          ttsService: tts,
+        );
+        addTearDown(() async {
+          await bloc.close();
+          await controller.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: BlocProvider<ActivityBloc>.value(
+              value: bloc,
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: ActivityMonitorWidget(ttsService: tts),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Iniciar monitoreo de sensores.
+        bloc.add(const StartActivityMonitoring());
+        await tester.pump();
+
+        // Simular caída: orientación vertical -> impacto > 24 -> horizontal inmóvil.
+        final t0 = DateTime(2026, 1, 1, 10, 0, 0);
+        controller.add(AccelerometerEvent(0.0, 9.8, 0.0, t0));
+        controller.add(
+          AccelerometerEvent(0.0, 29.0, 0.0, t0.add(const Duration(milliseconds: 100))),
+        );
+        controller.add(
+          AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 300))),
+        );
+        controller.add(
+          AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 900))),
+        );
+
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Verifica que se pronunció la alerta de caída y se abrió el diálogo.
+        expect(
+          tts.spokenMessages,
+          contains('Se ha detectado una caída, ¿estás bien?'),
+        );
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text('¿Estás bien?'), findsOneWidget);
+        expect(find.text('Sí, estoy bien'), findsOneWidget);
+
+        // Tocar fuera del diálogo no debe descartarlo (barrierDismissible: false).
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pump();
+        expect(find.byType(AlertDialog), findsOneWidget);
+
+        // Responder dentro de los 15 segundos cierra el diálogo y cancela el timer.
+        await tester.tap(find.text('Sí, estoy bien'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+
+        // Avanzar 20 segundos: NO debe emitir alerta urgente porque ya respondió.
+        await tester.pump(const Duration(seconds: 20));
+        expect(
+          tts.spokenMessages.where((m) => m == TtsService.urgentFallAlertMessage),
+          isEmpty,
+        );
+      },
+    );
+
+    testWidgets(
+      'tras 15 segundos sin respuesta actualiza el diálogo con mensaje urgente y vuelve a emitir alerta por voz',
+      (WidgetTester tester) async {
+        final tts = _RecordingTtsService();
+        bool escalatedCalled = false;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (BuildContext context) {
+                return Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () {
+                        showFallAlertDialog(
+                          context,
+                          ttsService: tts,
+                          speakInitialAlert: true,
+                          onEscalated: () => escalatedCalled = true,
+                        );
+                      },
+                      child: const Text('Simular caída'),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Simular caída'));
+        await tester.pump();
+
+        expect(find.text('¿Estás bien?'), findsOneWidget);
+        expect(find.text('Sí, estoy bien'), findsOneWidget);
+        expect(find.byKey(const Key('fall_alert_urgent_message')), findsNothing);
+        expect(tts.spokenMessages.length, 1);
+        expect(tts.spokenMessages.first, 'Se ha detectado una caída, ¿estás bien?');
+
+        // Avanzar 14 segundos: aún no debe escalar.
+        await tester.pump(const Duration(seconds: 14));
+        expect(escalatedCalled, isFalse);
+        expect(find.byKey(const Key('fall_alert_urgent_message')), findsNothing);
+
+        // Avanzar 1 segundo más (total 15 segundos): debe escalar y volver a hablar.
+        await tester.pump(const Duration(seconds: 1));
+        expect(escalatedCalled, isTrue);
+        expect(find.byKey(const Key('fall_alert_urgent_message')), findsOneWidget);
+        expect(find.text(FallAlertDialog.urgentTitle), findsOneWidget);
+        expect(
+          find.text(FallAlertDialog.urgentReinforcementMessage),
+          findsOneWidget,
+        );
+        expect(tts.spokenMessages.length, 2);
+        expect(tts.spokenMessages.last, TtsService.urgentFallAlertMessage);
+
+        // Confirmar y cerrar limpiamente.
+        await tester.tap(find.text('Sí, estoy bien'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+      },
+    );
+  });
+}
