@@ -5,6 +5,10 @@ import '../../features/auth/data/repositories/auth_repository_impl.dart';
 import '../../features/auth/domain/repositories/auth_repository.dart';
 import '../../features/auth/domain/usecases/authenticate_user.dart';
 import '../../features/auth/presentation/bloc/auth_bloc.dart';
+import '../../features/history/data/datasources/workout_history_datasource.dart';
+import '../../features/history/data/repositories/workout_history_repository_impl.dart';
+import '../../features/history/domain/repositories/workout_history_repository.dart';
+import '../../features/history/presentation/bloc/history_bloc.dart';
 import '../../features/steps/data/datasources/accelerometer_datasource.dart';
 import '../../features/steps/data/repositories/sensor_repository_impl.dart';
 import '../../features/steps/domain/repositories/sensor_repository.dart';
@@ -78,6 +82,25 @@ Future<void> initDependencies() async {
   if (!sl.isRegistered<GpsDataSource>()) {
     sl.registerLazySingleton<GpsDataSource>(
       () => const GpsDataSourceImpl(),
+    );
+  }
+
+  // Feature: History (CRUD en Supabase con supabase_flutter)
+  if (!sl.isRegistered<WorkoutHistoryDataSource>()) {
+    sl.registerLazySingleton<WorkoutHistoryDataSource>(
+      () => const WorkoutHistoryDataSourceImpl(),
+    );
+  }
+
+  if (!sl.isRegistered<WorkoutHistoryRepository>()) {
+    sl.registerLazySingleton<WorkoutHistoryRepository>(
+      () => WorkoutHistoryRepositoryImpl(dataSource: sl()),
+    );
+  }
+
+  if (!sl.isRegistered<HistoryBloc>()) {
+    sl.registerFactory<HistoryBloc>(
+      () => HistoryBloc(repository: sl()),
     );
   }
 }

@@ -45,6 +45,7 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
     emit(
       state.copyWith(
         isMonitoring: true,
+        sessionStartedAt: state.sessionStartedAt ?? DateTime.now(),
         clearError: true,
       ),
     );
@@ -96,6 +97,7 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
             stepData: data,
             fallAlertActive: true,
             fallAlertUrgent: false,
+            fallsDetected: state.fallsDetected + 1,
             clearError: true,
           ),
         );
@@ -106,11 +108,16 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
 
     final bool activityChanged =
         data.activityType != state.lastConfirmedActivity;
+    final bool walked =
+        state.hasWalked || data.activityType == ActivityType.walking;
+    final bool ran = state.hasRun || data.activityType == ActivityType.running;
 
     emit(
       state.copyWith(
         stepData: data,
         lastConfirmedActivity: data.activityType,
+        hasWalked: walked,
+        hasRun: ran,
         clearError: true,
       ),
     );
