@@ -18,8 +18,8 @@ class TtsService {
   static const String fallDetectedMessage =
       'Se ha detectado una caída, ¿estás bien?';
   static const String urgentFallAlertMessage =
-      'Alerta urgente. No se ha recibido respuesta tras la caída detectada. '
-      'Por favor confirma que estás bien o solicita ayuda de inmediato.';
+      'No has respondido, ¿estás bien? '
+      'Si no respondes abriremos el teléfono con el 911 para tu emergencia.';
 
   final String preferredLanguage;
   final String secondaryLanguage;

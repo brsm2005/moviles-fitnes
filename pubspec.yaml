@@ -44,6 +44,7 @@ dependencies:
   flutter_tts: ^4.2.5
   supabase_flutter: ^2.18.4
   intl: ^0.20.3
+  url_launcher: ^6.3.3
   plugin_platform_interface: ^2.1.8
 
 dev_dependencies:

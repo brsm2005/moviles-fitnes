@@ -1,14 +1,25 @@
 package com.tuinstituto.fitness_tracker
 
+import android.media.AudioManager
+import android.media.ToneGenerator
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 class MainActivity : FlutterFragmentActivity(), BiometricHostApi {
+
+    companion object {
+        private const val ALERT_TONE_CHANNEL =
+            "com.tuinstituto.fitness_tracker/alert_tone"
+    }
+
+    private var toneGenerator: ToneGenerator? = null
+    private var alertToneChannel: MethodChannel? = null
 
     private val allowedAuthenticators: Int =
         BiometricManager.Authenticators.BIOMETRIC_STRONG or
@@ -17,11 +28,70 @@ class MainActivity : FlutterFragmentActivity(), BiometricHostApi {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         BiometricHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, this)
+
+        alertToneChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            ALERT_TONE_CHANNEL
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "playBeep" -> {
+                        val durationMs = call.argument<Int>("durationMs") ?: 220
+                        playAlertBeep(durationMs)
+                        result.success(true)
+                    }
+                    "stopBeep" -> {
+                        stopAlertBeep()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         BiometricHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, null)
+        alertToneChannel?.setMethodCallHandler(null)
+        alertToneChannel = null
+        releaseToneGenerator()
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onDestroy() {
+        releaseToneGenerator()
+        super.onDestroy()
+    }
+
+    private fun playAlertBeep(durationMs: Int) {
+        try {
+            val generator = toneGenerator
+                ?: ToneGenerator(AudioManager.STREAM_MUSIC, 95).also {
+                    toneGenerator = it
+                }
+            generator.startTone(ToneGenerator.TONE_PROP_BEEP, durationMs)
+        } catch (_: Throwable) {
+            // Evitar interrumpir la alerta si el audio hardware no está disponible.
+        }
+    }
+
+    private fun stopAlertBeep() {
+        try {
+            toneGenerator?.stopTone()
+        } catch (_: Throwable) {
+            // Ignorar si ya fue liberado.
+        }
+    }
+
+    private fun releaseToneGenerator() {
+        try {
+            toneGenerator?.stopTone()
+            toneGenerator?.release()
+        } catch (_: Throwable) {
+            // Ignorar errores al liberar recursos de audio.
+        } finally {
+            toneGenerator = null
+        }
     }
 
     override fun canAuthenticate(): Boolean {

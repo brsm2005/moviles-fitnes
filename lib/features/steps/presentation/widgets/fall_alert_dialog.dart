@@ -1,8 +1,54 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/services/tts_service.dart';
+
+/// Función que abre el marcador telefónico predeterminado con el [uri] (`tel:911`)
+/// sin iniciar la llamada automáticamente.
+typedef EmergencyDialerLauncher = Future<bool> Function(Uri uri);
+
+/// Función que reproduce un pitido breve de alerta.
+typedef AlertBeepPlayer = Future<void> Function();
+
+const MethodChannel _alertToneChannel = MethodChannel(
+  'com.tuinstituto.fitness_tracker/alert_tone',
+);
+
+Future<void> _defaultPlayAlertBeep() async {
+  try {
+    await _alertToneChannel.invokeMethod<bool>(
+      'playBeep',
+      <String, dynamic>{'durationMs': 220},
+    );
+  } on MissingPluginException {
+    try {
+      await SystemSound.play(SystemSoundType.alert);
+    } catch (_) {
+      // Ignorar en entornos sin soporte de sonido del sistema.
+    }
+  } catch (_) {
+    // Evitar interrumpir la alerta por un fallo de audio.
+  }
+}
+
+Future<void> _defaultStopAlertBeep() async {
+  try {
+    await _alertToneChannel.invokeMethod<bool>('stopBeep');
+  } catch (_) {
+    // Ignorar en entornos sin canal nativo.
+  }
+}
+
+Future<bool> _defaultLaunchEmergencyDialer(Uri uri) async {
+  try {
+    return await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Abre un [AlertDialog] no descartable (`barrierDismissible: false` y
 /// `PopScope(canPop: false)`) al detectarse una caída.
@@ -10,9 +56,15 @@ Future<bool?> showFallAlertDialog(
   BuildContext context, {
   TtsService? ttsService,
   Duration timeoutDuration = FallAlertDialog.defaultTimeoutDuration,
+  Duration emergencyDialerDelay = FallAlertDialog.defaultEmergencyDialerDelay,
+  Duration beepStartDelay = FallAlertDialog.defaultBeepStartDelay,
+  Duration beepInterval = FallAlertDialog.defaultBeepInterval,
   bool speakInitialAlert = true,
   VoidCallback? onConfirmedOk,
   VoidCallback? onEscalated,
+  VoidCallback? onEmergencyDialerOpened,
+  EmergencyDialerLauncher? emergencyDialerLauncher,
+  AlertBeepPlayer? onBeep,
 }) {
   return showDialog<bool>(
     context: context,
@@ -21,9 +73,15 @@ Future<bool?> showFallAlertDialog(
       return FallAlertDialog(
         ttsService: ttsService,
         timeoutDuration: timeoutDuration,
+        emergencyDialerDelay: emergencyDialerDelay,
+        beepStartDelay: beepStartDelay,
+        beepInterval: beepInterval,
         speakInitialAlert: speakInitialAlert,
         onConfirmedOk: onConfirmedOk,
         onEscalated: onEscalated,
+        onEmergencyDialerOpened: onEmergencyDialerOpened,
+        emergencyDialerLauncher: emergencyDialerLauncher,
+        onBeep: onBeep,
       );
     },
   );
@@ -33,31 +91,58 @@ Future<bool?> showFallAlertDialog(
 ///
 /// - Pregunta `'¿Estás bien?'` con el botón `'Sí, estoy bien'`.
 /// - Inicia un [Timer] de 15 segundos (configurable para pruebas).
-/// - Si el usuario no responde a tiempo, actualiza el diálogo mostrando un
-///   mensaje secundario urgente de refuerzo y emite nuevamente una alerta por voz.
+/// - Si el usuario no responde en 15 segundos, muestra una alerta urgente,
+///   pronuncia el aviso de emergencia y espera 10 segundos adicionales.
+/// - Si tras esos 10 segundos extra sigue sin responder, abre la app de teléfono
+///   predeterminada con el `911` listo en el marcador (sin marcar/llamar).
 class FallAlertDialog extends StatefulWidget {
   static const Duration defaultTimeoutDuration = Duration(seconds: 15);
+  static const Duration defaultEmergencyDialerDelay = Duration(seconds: 10);
+
+  /// Espera tras la alerta inicial para que termine la locución TTS antes de
+  /// iniciar el pitido periódico dentro de los primeros 15 segundos.
+  static const Duration defaultBeepStartDelay = Duration(seconds: 3);
+  static const Duration defaultBeepInterval = Duration(seconds: 1);
+
+  static const String emergencyNumber = '911';
+  static final Uri emergencyDialerUri =
+      Uri(scheme: 'tel', path: emergencyNumber);
 
   static const String dialogTitle = '¿Estás bien?';
   static const String confirmButtonLabel = 'Sí, estoy bien';
   static const String urgentTitle = '¡ALERTA URGENTE! Sin respuesta';
   static const String urgentReinforcementMessage =
-      'Han transcurrido 15 segundos sin confirmación. '
-      'Si necesitas ayuda, solicita asistencia de emergencia de inmediato.';
+      'No has respondido, ¿estás bien? '
+      'Si no respondes abriremos el teléfono con el 911 para tu emergencia.';
+  static const String dialerOpenedMessage =
+      'Se abrió la app de teléfono con el 911 listo en el marcador '
+      '(sin iniciar la llamada automáticamente).';
 
   final TtsService? ttsService;
   final Duration timeoutDuration;
+  final Duration emergencyDialerDelay;
+  final Duration beepStartDelay;
+  final Duration beepInterval;
   final bool speakInitialAlert;
   final VoidCallback? onConfirmedOk;
   final VoidCallback? onEscalated;
+  final VoidCallback? onEmergencyDialerOpened;
+  final EmergencyDialerLauncher? emergencyDialerLauncher;
+  final AlertBeepPlayer? onBeep;
 
   const FallAlertDialog({
     super.key,
     this.ttsService,
     this.timeoutDuration = defaultTimeoutDuration,
+    this.emergencyDialerDelay = defaultEmergencyDialerDelay,
+    this.beepStartDelay = defaultBeepStartDelay,
+    this.beepInterval = defaultBeepInterval,
     this.speakInitialAlert = true,
     this.onConfirmedOk,
     this.onEscalated,
+    this.onEmergencyDialerOpened,
+    this.emergencyDialerLauncher,
+    this.onBeep,
   });
 
   @override
@@ -67,14 +152,21 @@ class FallAlertDialog extends StatefulWidget {
 class _FallAlertDialogState extends State<FallAlertDialog> {
   Timer? _escalationTimer;
   Timer? _countdownTimer;
+  Timer? _beepStartTimer;
+  Timer? _beepIntervalTimer;
+  Timer? _dialerTimer;
+  Timer? _dialerCountdownTimer;
 
   late int _remainingSeconds;
+  late int _dialerRemainingSeconds;
   bool _isUrgent = false;
+  bool _dialerOpened = false;
 
   @override
   void initState() {
     super.initState();
     _remainingSeconds = widget.timeoutDuration.inSeconds;
+    _dialerRemainingSeconds = widget.emergencyDialerDelay.inSeconds;
 
     if (widget.speakInitialAlert) {
       unawaited(widget.ttsService?.announceFallAlert());
@@ -86,8 +178,13 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
   void _startTimers() {
     _escalationTimer?.cancel();
     _countdownTimer?.cancel();
+    _stopBeepTimers();
 
     _escalationTimer = Timer(widget.timeoutDuration, _escalateToUrgent);
+
+    if (widget.beepStartDelay < widget.timeoutDuration) {
+      _beepStartTimer = Timer(widget.beepStartDelay, _startPeriodicBeep);
+    }
 
     if (_remainingSeconds > 0) {
       _countdownTimer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
@@ -107,26 +204,112 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
     }
   }
 
+  void _startPeriodicBeep() {
+    if (!mounted || _isUrgent) return;
+
+    _triggerBeep();
+    _beepIntervalTimer?.cancel();
+    _beepIntervalTimer = Timer.periodic(widget.beepInterval, (Timer t) {
+      if (!mounted || _isUrgent) {
+        t.cancel();
+        return;
+      }
+      _triggerBeep();
+    });
+  }
+
+  void _triggerBeep() {
+    final AlertBeepPlayer player = widget.onBeep ?? _defaultPlayAlertBeep;
+    unawaited(player());
+  }
+
+  void _stopBeepTimers() {
+    _beepStartTimer?.cancel();
+    _beepStartTimer = null;
+    _beepIntervalTimer?.cancel();
+    _beepIntervalTimer = null;
+    if (widget.onBeep == null) {
+      unawaited(_defaultStopAlertBeep());
+    }
+  }
+
   void _escalateToUrgent() {
     if (!mounted || _isUrgent) return;
 
     _countdownTimer?.cancel();
     _countdownTimer = null;
+    _stopBeepTimers();
 
     setState(() {
       _isUrgent = true;
       _remainingSeconds = 0;
+      _dialerRemainingSeconds = widget.emergencyDialerDelay.inSeconds;
     });
 
     unawaited(widget.ttsService?.announceUrgentFallAlert());
     widget.onEscalated?.call();
+
+    _startEmergencyDialerCountdown();
   }
 
-  void _confirmOk() {
+  void _startEmergencyDialerCountdown() {
+    _dialerTimer?.cancel();
+    _dialerCountdownTimer?.cancel();
+
+    _dialerTimer = Timer(widget.emergencyDialerDelay, _openEmergencyDialer);
+
+    if (_dialerRemainingSeconds > 0) {
+      _dialerCountdownTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (Timer t) {
+          if (!mounted || _dialerOpened) {
+            t.cancel();
+            return;
+          }
+          setState(() {
+            if (_dialerRemainingSeconds > 1) {
+              _dialerRemainingSeconds -= 1;
+            } else {
+              _dialerRemainingSeconds = 0;
+              t.cancel();
+            }
+          });
+        },
+      );
+    }
+  }
+
+  Future<void> _openEmergencyDialer() async {
+    if (!mounted || _dialerOpened) return;
+
+    _dialerCountdownTimer?.cancel();
+    _dialerCountdownTimer = null;
+
+    setState(() {
+      _dialerOpened = true;
+      _dialerRemainingSeconds = 0;
+    });
+
+    final EmergencyDialerLauncher launcher =
+        widget.emergencyDialerLauncher ?? _defaultLaunchEmergencyDialer;
+    await launcher(FallAlertDialog.emergencyDialerUri);
+    widget.onEmergencyDialerOpened?.call();
+  }
+
+  void _cancelAllTimers() {
     _escalationTimer?.cancel();
     _escalationTimer = null;
     _countdownTimer?.cancel();
     _countdownTimer = null;
+    _stopBeepTimers();
+    _dialerTimer?.cancel();
+    _dialerTimer = null;
+    _dialerCountdownTimer?.cancel();
+    _dialerCountdownTimer = null;
+  }
+
+  void _confirmOk() {
+    _cancelAllTimers();
 
     unawaited(widget.ttsService?.stop());
     widget.onConfirmedOk?.call();
@@ -138,8 +321,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
 
   @override
   void dispose() {
-    _escalationTimer?.cancel();
-    _countdownTimer?.cancel();
+    _cancelAllTimers();
     super.dispose();
   }
 
@@ -148,8 +330,13 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
     final int totalSeconds = widget.timeoutDuration.inSeconds;
-    final double progress =
-        totalSeconds > 0 ? (_remainingSeconds / totalSeconds).clamp(0.0, 1.0) : 0.0;
+    final double progress = totalSeconds > 0
+        ? (_remainingSeconds / totalSeconds).clamp(0.0, 1.0)
+        : 0.0;
+    final int totalDialerSeconds = widget.emergencyDialerDelay.inSeconds;
+    final double dialerProgress = totalDialerSeconds > 0
+        ? (_dialerRemainingSeconds / totalDialerSeconds).clamp(0.0, 1.0)
+        : 0.0;
 
     return PopScope(
       canPop: false,
@@ -247,6 +434,44 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    if (!_dialerOpened) ...[
+                      Text(
+                        'Abriendo teléfono con 911 en $_dialerRemainingSeconds s...',
+                        key: const Key('fall_alert_dialer_countdown'),
+                        style: textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: colorScheme.error,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      LinearProgressIndicator(
+                        value: dialerProgress,
+                        color: colorScheme.error,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ] else ...[
+                      Row(
+                        key: const Key('fall_alert_dialer_opened_banner'),
+                        children: [
+                          Icon(
+                            Icons.phone_forwarded_rounded,
+                            size: 16,
+                            color: colorScheme.error,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              FallAlertDialog.dialerOpenedMessage,
+                              style: textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: colorScheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),

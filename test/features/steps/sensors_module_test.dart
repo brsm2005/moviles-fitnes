@@ -520,10 +520,12 @@ void main() {
     );
 
     testWidgets(
-      'tras 15 segundos sin respuesta actualiza el diálogo con mensaje urgente y vuelve a emitir alerta por voz',
+      'tras 15s sin respuesta anuncia el aviso del 911 y tras 10s extra abre el teléfono con 911 sin marcar',
       (WidgetTester tester) async {
         final tts = _RecordingTtsService();
         bool escalatedCalled = false;
+        Uri? launchedUri;
+        int beepCount = 0;
 
         await tester.pumpWidget(
           MaterialApp(
@@ -538,6 +540,13 @@ void main() {
                           ttsService: tts,
                           speakInitialAlert: true,
                           onEscalated: () => escalatedCalled = true,
+                          emergencyDialerLauncher: (Uri uri) async {
+                            launchedUri = uri;
+                            return true;
+                          },
+                          onBeep: () async {
+                            beepCount += 1;
+                          },
                         );
                       },
                       child: const Text('Simular caída'),
@@ -558,15 +567,26 @@ void main() {
         expect(tts.spokenMessages.length, 1);
         expect(tts.spokenMessages.first, 'Se ha detectado una caída, ¿estás bien?');
 
-        // Avanzar 14 segundos: aún no debe escalar.
-        await tester.pump(const Duration(seconds: 14));
+        // Durante los primeros 2s (mientras habla la alerta inicial): aún no pita.
+        await tester.pump(const Duration(seconds: 2));
+        expect(beepCount, 0);
+
+        // Avanzar hasta 14 segundos: deben sonar pitidos tras la locución inicial,
+        // pero aún no debe escalar ni abrir el marcador.
+        await tester.pump(const Duration(seconds: 12));
+        expect(beepCount, greaterThan(0));
         expect(escalatedCalled, isFalse);
+        expect(launchedUri, isNull);
         expect(find.byKey(const Key('fall_alert_urgent_message')), findsNothing);
 
-        // Avanzar 1 segundo más (total 15 segundos): debe escalar y volver a hablar.
+        // Avanzar 1 segundo más (total 15 segundos): escala, detiene el pitido,
+        // anuncia aviso del 911 e inicia 10s extra.
         await tester.pump(const Duration(seconds: 1));
+        final int beepsAtEscalation = beepCount;
         expect(escalatedCalled, isTrue);
+        expect(launchedUri, isNull);
         expect(find.byKey(const Key('fall_alert_urgent_message')), findsOneWidget);
+        expect(find.byKey(const Key('fall_alert_dialer_countdown')), findsOneWidget);
         expect(find.text(FallAlertDialog.urgentTitle), findsOneWidget);
         expect(
           find.text(FallAlertDialog.urgentReinforcementMessage),
@@ -575,10 +595,75 @@ void main() {
         expect(tts.spokenMessages.length, 2);
         expect(tts.spokenMessages.last, TtsService.urgentFallAlertMessage);
 
+        // Avanzar 9 segundos extra (total 24s): no siguen sonando pitidos ni se abre el teléfono.
+        await tester.pump(const Duration(seconds: 9));
+        expect(beepCount, beepsAtEscalation);
+        expect(launchedUri, isNull);
+
+        // Avanzar 1 segundo más (total 25s = 15s + 10s extra): abre el marcador con tel:911 sin llamar.
+        await tester.pump(const Duration(seconds: 1));
+        expect(launchedUri, Uri(scheme: 'tel', path: '911'));
+        expect(
+          find.byKey(const Key('fall_alert_dialer_opened_banner')),
+          findsOneWidget,
+        );
+
         // Confirmar y cerrar limpiamente.
         await tester.tap(find.text('Sí, estoy bien'));
         await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'si el usuario confirma durante los 10 segundos extra, cancela la apertura del 911',
+      (WidgetTester tester) async {
+        final tts = _RecordingTtsService();
+        Uri? launchedUri;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (BuildContext context) {
+                return Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () {
+                        showFallAlertDialog(
+                          context,
+                          ttsService: tts,
+                          speakInitialAlert: true,
+                          emergencyDialerLauncher: (Uri uri) async {
+                            launchedUri = uri;
+                            return true;
+                          },
+                        );
+                      },
+                      child: const Text('Simular caída'),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Simular caída'));
+        await tester.pump();
+
+        // Pasar los 15s -> entra en aviso urgente de 5s extra.
+        await tester.pump(const Duration(seconds: 15));
+        expect(find.byKey(const Key('fall_alert_dialer_countdown')), findsOneWidget);
+        expect(launchedUri, isNull);
+
+        // Responder a los 2 segundos extra -> cierra y cancela el 911.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.tap(find.text('Sí, estoy bien'));
+        await tester.pumpAndSettle();
+
+        // Avanzar 10 segundos más -> nunca debe abrir el teléfono.
+        await tester.pump(const Duration(seconds: 10));
+        expect(launchedUri, isNull);
       },
     );
 
