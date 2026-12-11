@@ -23,7 +23,6 @@ import 'package:fitness_tracker/features/home/presentation/pages/home_page.dart'
 import 'package:fitness_tracker/features/steps/data/datasources/accelerometer_datasource.dart';
 import 'package:fitness_tracker/features/steps/data/repositories/sensor_repository_impl.dart';
 import 'package:fitness_tracker/features/steps/presentation/bloc/activity_bloc.dart';
-import 'package:fitness_tracker/features/steps/presentation/bloc/activity_event.dart';
 import 'package:fitness_tracker/features/tracking/data/datasources/gps_datasource.dart';
 import 'package:fitness_tracker/features/tracking/domain/entities/location_point.dart';
 
@@ -431,9 +430,9 @@ void main() {
     );
   });
 
-  group('HomePage - Finalizar y Guardar Sesión', () {
+  group('HomePage - Guardado automático y reintento sin conexión', () {
     testWidgets(
-      'guarda los datos acumulados de pasos y ruta GPS al presionar "Guardar Sesión"',
+      'guarda automáticamente la sesión al presionar "Finalizar recorrido" sin botón manual',
       (WidgetTester tester) async {
         final accelController = StreamController<AccelerometerEvent>.broadcast();
         final accelDataSource = AccelerometerDataSourceImpl(
@@ -483,6 +482,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Al inicio no hay nada pendiente por guardar -> el botón está deshabilitado.
+        final initialBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('finish_and_save_session_button')),
+        );
+        expect(initialBtn.onPressed, isNull);
+
         // Iniciar GPS y registrar un segundo punto (~1.11 km al este en 5 min).
         await tester.ensureVisible(find.text('Iniciar recorrido'));
         await tester.tap(find.text('Iniciar recorrido'));
@@ -496,9 +501,7 @@ void main() {
         );
         await tester.pump();
 
-        // Iniciar sensores y simular caminata + carrera para clasificar como Mixta.
-        activityBloc.add(const StartActivityMonitoring());
-        await tester.pump();
+        // Simular caminata + carrera para clasificar como Mixta.
         var t = t0;
         for (int i = 0; i < 15; i++) {
           t = t.add(const Duration(milliseconds: 200));
@@ -510,10 +513,9 @@ void main() {
         }
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Pulsar "Guardar Sesión".
-        final saveButton = find.byKey(const Key('finish_and_save_session_button'));
-        await tester.ensureVisible(saveButton);
-        await tester.tap(saveButton);
+        // Al finalizar el recorrido, la sesión se guarda automáticamente.
+        await tester.ensureVisible(find.text('Finalizar recorrido'));
+        await tester.tap(find.text('Finalizar recorrido'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
@@ -523,6 +525,12 @@ void main() {
         expect(saved.distanceKm, greaterThan(1.0));
         expect(saved.durationSeconds, greaterThanOrEqualTo(295));
         expect(saved.calories, greaterThan(50.0));
+        // Una vez guardada automáticamente, el botón sigue deshabilitado ("Sesión guardada").
+        final savedBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('finish_and_save_session_button')),
+        );
+        expect(savedBtn.onPressed, isNull);
+        expect(find.text('Sesión guardada'), findsOneWidget);
 
         // Cambiar a la pestaña Historial BaaS y verificar la tarjeta guardada.
         await tester.tap(find.text('Historial BaaS'));
@@ -531,6 +539,102 @@ void main() {
 
         expect(find.text('Historial BaaS'), findsWidgets);
         expect(find.text('Mixta'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'muestra botón "Reintentar guardar sesión" si falla el guardado automático sin conexión',
+      (WidgetTester tester) async {
+        final accelController = StreamController<AccelerometerEvent>.broadcast();
+        final accelDataSource = AccelerometerDataSourceImpl(
+          accelerometerStreamFactory: () => accelController.stream,
+        );
+        final activityBloc = ActivityBloc(
+          sensorRepository: SensorRepositoryImpl(
+            accelerometerDataSource: accelDataSource,
+          ),
+          ttsService: _SilentTtsService(),
+        );
+        final historyDataSource = _InMemoryWorkoutHistoryDataSource()
+          ..errorToThrow = 'Sin conexión a internet';
+        final historyBloc = HistoryBloc(
+          repository: WorkoutHistoryRepositoryImpl(dataSource: historyDataSource),
+        );
+        final authBloc = AuthBloc(
+          authenticateUser: AuthenticateUser(_StubAuthRepository()),
+        );
+        final t0 = DateTime.now();
+        final gpsDataSource = _FakeGpsDataSource(
+          initialPoint: LocationPoint(
+            latitude: 0.0,
+            longitude: 0.0,
+            timestamp: t0,
+          ),
+        );
+
+        addTearDown(() {
+          unawaited(activityBloc.close());
+          unawaited(historyBloc.close());
+          unawaited(authBloc.close());
+          unawaited(accelController.close());
+          unawaited(gpsDataSource.dispose());
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: BlocProvider<AuthBloc>.value(
+              value: authBloc,
+              child: HomePage(
+                activityBloc: activityBloc,
+                historyBloc: historyBloc,
+                gpsDataSource: gpsDataSource,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('Iniciar recorrido'));
+        await tester.tap(find.text('Iniciar recorrido'));
+        await tester.pump();
+        gpsDataSource.controller.add(
+          LocationPoint(
+            latitude: 0.0,
+            longitude: 0.01,
+            timestamp: DateTime.now().add(const Duration(minutes: 5)),
+          ),
+        );
+        await tester.pump();
+
+        // Finalizar recorrido sin conexión -> falla el guardado y aparece el botón de reintentar.
+        await tester.ensureVisible(find.text('Finalizar recorrido'));
+        await tester.tap(find.text('Finalizar recorrido'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(historyBloc.state.sessions, isEmpty);
+        final retryButtonFinder =
+            find.byKey(const Key('finish_and_save_session_button'));
+        expect(retryButtonFinder, findsOneWidget);
+        expect(find.text('Reintentar guardar sesión'), findsOneWidget);
+        expect(
+          tester.widget<FilledButton>(retryButtonFinder).onPressed,
+          isNotNull,
+        );
+
+        // Recuperar conexión y pulsar "Reintentar guardar sesión".
+        historyDataSource.errorToThrow = null;
+        await tester.ensureVisible(retryButtonFinder);
+        await tester.tap(retryButtonFinder);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(historyBloc.state.sessions.length, 1);
+        expect(
+          tester.widget<FilledButton>(retryButtonFinder).onPressed,
+          isNull,
+        );
+        expect(find.text('Sesión guardada'), findsOneWidget);
       },
     );
   });

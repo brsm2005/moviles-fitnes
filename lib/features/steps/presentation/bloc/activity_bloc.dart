@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/services/tts_service.dart';
@@ -57,6 +58,10 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
         add(StepDataReceived(data));
       },
       onError: (Object error) {
+        if (error is MissingPluginException) {
+          add(const StopActivityMonitoring());
+          return;
+        }
         add(SensorErrorOccurred('Error en el acelerómetro: $error'));
       },
     );

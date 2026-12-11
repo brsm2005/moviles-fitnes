@@ -330,7 +330,7 @@ class _HistoryEmptyView extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'Registra tu actividad con los sensores o el mapa GPS y presiona "Guardar Sesión".',
+          'Inicia un recorrido en el mapa GPS y al finalizarlo se guardará automáticamente aquí.',
           textAlign: TextAlign.center,
           style: textTheme.bodyMedium?.copyWith(
             color: colorScheme.onSurfaceVariant,

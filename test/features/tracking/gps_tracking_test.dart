@@ -358,13 +358,174 @@ void main() {
       );
       final RoutePainter painter = customPaint.painter! as RoutePainter;
       expect(painter.points.length, 2);
+      expect(painter.isRouteFinished, isFalse);
+      expect(find.text('Actual'), findsOneWidget);
       expect(find.text('1.00 km'), findsOneWidget);
       expect(find.text('60 kcal'), findsOneWidget);
 
-      await tester.tap(find.text('Detener recorrido'));
+      await tester.tap(find.text('Finalizar recorrido'));
       await tester.pump();
+
+      final CustomPaint finishedPaint = tester.widget(
+        find.byKey(const Key('route_map_custom_paint')),
+      );
+      final RoutePainter finishedPainter = finishedPaint.painter! as RoutePainter;
+      expect(finishedPainter.isRouteFinished, isTrue);
+      expect(find.text('Finalizado'), findsOneWidget);
 
       await controller.close();
     });
+
+    testWidgets(
+      'reemplaza el punto inicial cacheado cuando hay un salto GPS anómalo (ej. California -> Quito)',
+      (WidgetTester tester) async {
+        final controller = StreamController<Position>.broadcast();
+        final t0 = DateTime(2026, 1, 1, 8, 0, 0);
+        final t1 = DateTime(2026, 1, 1, 8, 0, 2);
+        final t2 = DateTime(2026, 1, 1, 8, 2, 2);
+
+        // Posición inicial por defecto del emulador (Mountain View, CA).
+        final fake = _FakeGeolocatorPlatform(
+          serviceEnabled: true,
+          permission: LocationPermission.whileInUse,
+          currentPosition: _FakeGeolocatorPlatform._buildPosition(
+            37.4219983,
+            -122.084,
+            timestamp: t0,
+          ),
+          positionController: controller,
+        );
+        GeolocatorPlatform.instance = fake;
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: RouteMapWidget(
+                  gpsDataSource: GpsDataSourceImpl(),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Iniciar recorrido'));
+        await tester.pump();
+
+        // Salto brusco a Quito, Ecuador (~6,121 km): debe reemplazar el punto inicial.
+        controller.add(
+          _FakeGeolocatorPlatform._buildPosition(
+            -0.26779,
+            -78.5396,
+            timestamp: t1,
+          ),
+        );
+        await tester.pump();
+
+        // Segundo punto real en Quito (~322 m en 2 min -> ~9.7 km/h).
+        controller.add(
+          _FakeGeolocatorPlatform._buildPosition(
+            -0.265518,
+            -78.5414,
+            timestamp: t2,
+          ),
+        );
+        await tester.pump();
+
+        final CustomPaint customPaint = tester.widget(
+          find.byKey(const Key('route_map_custom_paint')),
+        );
+        final RoutePainter painter = customPaint.painter! as RoutePainter;
+        expect(painter.points.length, 2);
+        expect(painter.points.first.latitude, closeTo(-0.26779, 1e-5));
+        expect(find.text('0.32 km'), findsOneWidget);
+
+        await tester.tap(find.text('Finalizar recorrido'));
+        await tester.pump();
+        await controller.close();
+      },
+    );
+
+    testWidgets(
+      'filtra deriva GPS en reposo en teléfono real y muestra la capa de mapa OpenStreetMap',
+      (WidgetTester tester) async {
+        final controller = StreamController<Position>.broadcast();
+        final t0 = DateTime(2026, 1, 1, 8, 0, 0);
+
+        final fake = _FakeGeolocatorPlatform(
+          serviceEnabled: true,
+          permission: LocationPermission.whileInUse,
+          currentPosition: _FakeGeolocatorPlatform._buildPosition(
+            -0.26779,
+            -78.5396,
+            accuracy: 14.0,
+            speed: 0.0,
+            timestamp: t0,
+          ),
+          positionController: controller,
+        );
+        GeolocatorPlatform.instance = fake;
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: RouteMapWidget(
+                  gpsDataSource: GpsDataSourceImpl(),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Iniciar recorrido'));
+        await tester.pump();
+
+        // Muestra la capa de tiles reales de OpenStreetMap con atribución.
+        expect(find.byKey(const Key('osm_map_tile_layer')), findsOneWidget);
+        expect(find.text('© OpenStreetMap'), findsOneWidget);
+
+        // Simular ruido/deriva GPS estando quieto (~3 a 9 m con accuracy 15-35 m y speed ~0).
+        controller.add(
+          _FakeGeolocatorPlatform._buildPosition(
+            -0.26774,
+            -78.53955,
+            accuracy: 16.0,
+            speed: 0.1,
+            timestamp: t0.add(const Duration(seconds: 2)),
+          ),
+        );
+        controller.add(
+          _FakeGeolocatorPlatform._buildPosition(
+            -0.26783,
+            -78.53965,
+            accuracy: 18.0,
+            speed: 0.0,
+            timestamp: t0.add(const Duration(seconds: 4)),
+          ),
+        );
+        controller.add(
+          _FakeGeolocatorPlatform._buildPosition(
+            -0.26760,
+            -78.53940,
+            accuracy: 38.0, // precisión muy pobre (> 30 m)
+            speed: 0.0,
+            timestamp: t0.add(const Duration(seconds: 6)),
+          ),
+        );
+        await tester.pump();
+
+        final CustomPaint customPaint = tester.widget(
+          find.byKey(const Key('route_map_custom_paint')),
+        );
+        final RoutePainter painter = customPaint.painter! as RoutePainter;
+        expect(painter.points.length, 1);
+        expect(find.text('0.00 km'), findsOneWidget);
+
+        await tester.tap(find.text('Finalizar recorrido'));
+        await tester.pump();
+        await controller.close();
+      },
+    );
   });
 }

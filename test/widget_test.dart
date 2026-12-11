@@ -70,7 +70,10 @@ void main() {
       expect(find.byType(RouteMapWidget), findsOneWidget);
       expect(find.text('Actividad en Vivo'), findsWidgets);
       expect(find.text('Historial BaaS'), findsOneWidget);
-      expect(find.text('Guardar Sesión'), findsOneWidget);
+      final saveBtn = tester.widget<FilledButton>(
+        find.byKey(const Key('finish_and_save_session_button')),
+      );
+      expect(saveBtn.onPressed, isNull);
       expect(find.byKey(const Key('simulate_fall_debug_button')), findsOneWidget);
 
       await tester.tap(find.text('Historial BaaS'));

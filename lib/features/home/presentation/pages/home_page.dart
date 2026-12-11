@@ -25,6 +25,7 @@ class HomePage extends StatefulWidget {
   final HistoryBloc? historyBloc;
   final GpsDataSource? gpsDataSource;
   final int initialTabIndex;
+  final bool autoStartSensors;
 
   const HomePage({
     super.key,
@@ -32,6 +33,7 @@ class HomePage extends StatefulWidget {
     this.historyBloc,
     this.gpsDataSource,
     this.initialTabIndex = 0,
+    this.autoStartSensors = true,
   });
 
   @override
@@ -46,8 +48,9 @@ class _HomePageState extends State<HomePage> {
   late final bool _ownsActivityBloc;
   late final bool _ownsHistoryBloc;
 
-  tracking.Route _currentRoute = const tracking.Route();
-  int _routeResetNonce = 0;
+  bool _hasSavedCurrentSession = false;
+  WorkoutSession? _pendingRetrySession;
+  String? _pendingSaveError;
 
   @override
   void initState() {
@@ -71,6 +74,13 @@ class _HomePageState extends State<HomePage> {
     }
 
     _gpsDataSource = widget.gpsDataSource ?? sl<GpsDataSource>();
+
+    // Activar sensores automáticamente al entrar a la app para que queden
+    // activos durante el uso (el usuario también puede detenerlos o iniciarlos
+    // manualmente en cualquier momento).
+    if (widget.autoStartSensors && !_activityBloc.state.isMonitoring) {
+      _activityBloc.add(const StartActivityMonitoring());
+    }
   }
 
   @override
@@ -84,16 +94,13 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  void _finishAndSaveSession(ActivityState activityState) {
+  void _saveFinishedRouteSession(tracking.Route finishedRoute) {
+    final ActivityState activityState = _activityBloc.state;
     final DateTime now = DateTime.now();
 
-    if (activityState.isMonitoring) {
-      _activityBloc.add(const StopActivityMonitoring());
-    }
-
-    final int gpsDurationSeconds = _currentRoute.duration.inSeconds;
-    final int routeStartElapsedSeconds = _currentRoute.startTime != null
-        ? max(0, now.difference(_currentRoute.startTime!).inSeconds)
+    final int gpsDurationSeconds = finishedRoute.duration.inSeconds;
+    final int routeStartElapsedSeconds = finishedRoute.startTime != null
+        ? max(0, now.difference(finishedRoute.startTime!).inSeconds)
         : 0;
     final int sensorDurationSeconds = activityState.sessionStartedAt != null
         ? max(0, now.difference(activityState.sessionStartedAt!).inSeconds)
@@ -103,7 +110,7 @@ class _HomePageState extends State<HomePage> {
       sensorDurationSeconds,
     );
 
-    final double routeCalories = _currentRoute.estimatedCalories;
+    final double routeCalories = finishedRoute.estimatedCalories;
     final double stepCalories = activityState.stepData.estimatedCalories;
     final double totalCalories =
         routeCalories > 0 ? max(routeCalories, stepCalories) : stepCalories;
@@ -111,22 +118,42 @@ class _HomePageState extends State<HomePage> {
     final WorkoutSession session = WorkoutSession(
       activityType: activityState.inferredWorkoutActivityType,
       steps: activityState.stepData.stepCount,
-      distanceKm: _currentRoute.distanceKm,
+      distanceKm: finishedRoute.distanceKm,
       durationSeconds: totalDurationSeconds,
       calories: totalCalories,
       fallsDetected: activityState.fallsDetected,
       createdAt: now,
     );
 
+    setState(() {
+      _hasSavedCurrentSession = false;
+      _pendingRetrySession = session;
+      _pendingSaveError = null;
+    });
     _historyBloc.add(CreateWorkoutSession(session));
   }
 
-  void _resetActiveWorkout() {
-    _activityBloc.add(const ResetActivitySession());
+  void _retryPendingSessionSave() {
+    final WorkoutSession? pending = _pendingRetrySession;
+    if (pending == null || _historyBloc.state.isSubmitting) return;
     setState(() {
-      _currentRoute = const tracking.Route();
-      _routeResetNonce += 1;
+      _pendingSaveError = null;
     });
+    _historyBloc.add(CreateWorkoutSession(pending));
+  }
+
+  void _handleRouteStarted() {
+    if (_hasSavedCurrentSession) {
+      setState(() {
+        _hasSavedCurrentSession = false;
+      });
+      _activityBloc.add(const ResetActivitySession());
+      _activityBloc.add(const StartActivityMonitoring());
+      return;
+    }
+    if (!_activityBloc.state.isMonitoring) {
+      _activityBloc.add(const StartActivityMonitoring());
+    }
   }
 
   @override
@@ -140,34 +167,62 @@ class _HomePageState extends State<HomePage> {
       ],
       child: BlocListener<HistoryBloc, HistoryState>(
         listenWhen: (HistoryState previous, HistoryState current) =>
-            previous.lastCreatedSession != current.lastCreatedSession &&
-            current.lastCreatedSession != null,
+            (previous.lastCreatedSession != current.lastCreatedSession &&
+                current.lastCreatedSession != null) ||
+            (previous.errorMessage != current.errorMessage &&
+                current.errorMessage != null &&
+                _currentIndex == 0),
         listener: (BuildContext context, HistoryState state) {
-          _resetActiveWorkout();
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(
-                  state.successMessage ?? 'Sesión guardada en el historial.',
+          final ScaffoldMessengerState messenger =
+              ScaffoldMessenger.of(context);
+
+          if (state.lastCreatedSession != null) {
+            setState(() {
+              _hasSavedCurrentSession = true;
+              _pendingRetrySession = null;
+              _pendingSaveError = null;
+            });
+            messenger
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(
+                    state.successMessage ??
+                        'Sesión guardada automáticamente en el historial.',
+                  ),
+                  backgroundColor: colorScheme.primary,
+                  action: _currentIndex == 0
+                      ? SnackBarAction(
+                          label: 'Ver historial',
+                          textColor: colorScheme.onPrimary,
+                          onPressed: () {
+                            setState(() => _currentIndex = 1);
+                            if (_historyBloc.state.status ==
+                                HistoryStatus.initial) {
+                              _historyBloc.add(const LoadWorkoutHistory());
+                            }
+                          },
+                        )
+                      : null,
                 ),
-                backgroundColor: colorScheme.primary,
-                action: _currentIndex == 0
-                    ? SnackBarAction(
-                        label: 'Ver historial',
-                        textColor: colorScheme.onPrimary,
-                        onPressed: () {
-                          setState(() => _currentIndex = 1);
-                          if (_historyBloc.state.status ==
-                              HistoryStatus.initial) {
-                            _historyBloc.add(const LoadWorkoutHistory());
-                          }
-                        },
-                      )
-                    : null,
-              ),
-            );
-          _historyBloc.add(const ClearHistoryFeedback());
+              );
+            _historyBloc.add(const ClearHistoryFeedback());
+          } else if (state.errorMessage != null && _currentIndex == 0) {
+            if (_pendingRetrySession != null) {
+              setState(() {
+                _pendingSaveError = state.errorMessage;
+              });
+            }
+            messenger
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(state.errorMessage!),
+                  backgroundColor: colorScheme.error,
+                ),
+              );
+            _historyBloc.add(const ClearHistoryFeedback());
+          }
         },
         child: Scaffold(
           appBar: AppBar(
@@ -196,15 +251,13 @@ class _HomePageState extends State<HomePage> {
             index: _currentIndex,
             children: [
               _WorkoutTabBody(
-                routeResetNonce: _routeResetNonce,
                 gpsDataSource: _gpsDataSource,
-                currentRoute: _currentRoute,
-                onRouteUpdated: (tracking.Route updatedRoute) {
-                  setState(() {
-                    _currentRoute = updatedRoute;
-                  });
-                },
-                onFinishAndSave: _finishAndSaveSession,
+                hasSavedCurrentSession: _hasSavedCurrentSession,
+                pendingRetrySession: _pendingRetrySession,
+                pendingSaveError: _pendingSaveError,
+                onTrackingStarted: _handleRouteStarted,
+                onTrackingFinished: _saveFinishedRouteSession,
+                onRetrySave: _retryPendingSessionSave,
               ),
               const HistoryPage(
                 autoLoad: false,
@@ -243,24 +296,30 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _WorkoutTabBody extends StatelessWidget {
-  final int routeResetNonce;
   final GpsDataSource gpsDataSource;
-  final tracking.Route currentRoute;
-  final ValueChanged<tracking.Route> onRouteUpdated;
-  final ValueChanged<ActivityState> onFinishAndSave;
+  final bool hasSavedCurrentSession;
+  final WorkoutSession? pendingRetrySession;
+  final String? pendingSaveError;
+  final VoidCallback onTrackingStarted;
+  final ValueChanged<tracking.Route> onTrackingFinished;
+  final VoidCallback onRetrySave;
 
   const _WorkoutTabBody({
-    required this.routeResetNonce,
     required this.gpsDataSource,
-    required this.currentRoute,
-    required this.onRouteUpdated,
-    required this.onFinishAndSave,
+    required this.hasSavedCurrentSession,
+    required this.pendingRetrySession,
+    required this.pendingSaveError,
+    required this.onTrackingStarted,
+    required this.onTrackingFinished,
+    required this.onRetrySave,
   });
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
+    final bool hasRetryPending =
+        pendingRetrySession != null && pendingSaveError != null;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
@@ -270,102 +329,131 @@ class _WorkoutTabBody extends StatelessWidget {
           const StepCounterWidget(),
           const SizedBox(height: 14),
           RouteMapWidget(
-            key: ValueKey<int>(routeResetNonce),
             gpsDataSource: gpsDataSource,
-            onRouteUpdated: onRouteUpdated,
+            onTrackingStarted: onTrackingStarted,
+            onTrackingFinished: onTrackingFinished,
           ),
           const SizedBox(height: 14),
-          BlocBuilder<ActivityBloc, ActivityState>(
-            builder: (BuildContext context, ActivityState activityState) {
-              return BlocBuilder<HistoryBloc, HistoryState>(
-                builder: (BuildContext context, HistoryState historyState) {
-                  final bool isSaving = historyState.isSubmitting;
-                  final double calories = currentRoute.estimatedCalories > 0
-                      ? max(
-                          currentRoute.estimatedCalories,
-                          activityState.stepData.estimatedCalories,
-                        )
-                      : activityState.stepData.estimatedCalories;
+          BlocBuilder<HistoryBloc, HistoryState>(
+            buildWhen: (HistoryState prev, HistoryState curr) =>
+                prev.isSubmitting != curr.isSubmitting,
+            builder: (BuildContext context, HistoryState historyState) {
+              final bool isSaving = historyState.isSubmitting;
+              final bool canRetry = hasRetryPending && !isSaving;
 
-                  return Card(
-                    elevation: 0,
-                    color: colorScheme.surfaceContainerLow,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      side: BorderSide(color: colorScheme.outlineVariant),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+              final String subtitle;
+              final String buttonLabel;
+              final IconData buttonIcon;
+
+              if (isSaving) {
+                subtitle = 'Sincronizando tu sesión con el historial en la nube...';
+                buttonLabel = 'Guardando sesión...';
+                buttonIcon = Icons.cloud_upload_outlined;
+              } else if (hasRetryPending) {
+                final WorkoutSession pending = pendingRetrySession!;
+                subtitle =
+                    '$pendingSaveError\n'
+                    '${pending.activityType.label} · Pasos: ${pending.steps} · '
+                    'Distancia: ${pending.distanceKm.toStringAsFixed(2)} km · '
+                    'Calorías: ${pending.calories.toStringAsFixed(0)} kcal';
+                buttonLabel = 'Reintentar guardar sesión';
+                buttonIcon = Icons.refresh;
+              } else if (hasSavedCurrentSession) {
+                subtitle =
+                    'La última sesión se guardó automáticamente al finalizar el recorrido.';
+                buttonLabel = 'Sesión guardada';
+                buttonIcon = Icons.check_circle_outline;
+              } else {
+                subtitle =
+                    'Al finalizar un recorrido, la sesión se guarda automáticamente. '
+                    'Si no hay conexión, podrás reintentar desde aquí.';
+                buttonLabel = 'Guardar Sesión';
+                buttonIcon = Icons.cloud_done_outlined;
+              }
+
+              return Card(
+                key: const Key('save_session_status_card'),
+                elevation: 0,
+                color: hasRetryPending
+                    ? colorScheme.errorContainer.withValues(alpha: 0.45)
+                    : colorScheme.surfaceContainerLow,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  side: BorderSide(
+                    color: hasRetryPending
+                        ? colorScheme.error.withValues(alpha: 0.5)
+                        : colorScheme.outlineVariant,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
                         children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.cloud_upload_outlined,
-                                color: colorScheme.primary,
-                                size: 22,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Guardar en Historial',
-                                  style: textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                              Chip(
-                                label: Text(
-                                  activityState
-                                      .inferredWorkoutActivityType.label,
-                                ),
-                                visualDensity: VisualDensity.compact,
-                              ),
-                            ],
+                          Icon(
+                            hasRetryPending
+                                ? Icons.cloud_off_rounded
+                                : Icons.cloud_upload_outlined,
+                            color: hasRetryPending
+                                ? colorScheme.error
+                                : colorScheme.primary,
+                            size: 22,
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Pasos: ${activityState.stepData.stepCount} · '
-                            'Distancia: ${currentRoute.distanceKm.toStringAsFixed(2)} km · '
-                            'Calorías: ${calories.toStringAsFixed(0)} kcal · '
-                            'Caídas: ${activityState.fallsDetected}',
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          FilledButton.icon(
-                            key: const Key('finish_and_save_session_button'),
-                            onPressed: isSaving
-                                ? null
-                                : () => onFinishAndSave(activityState),
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size.fromHeight(50),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              hasRetryPending
+                                  ? 'Sin conexión · Pendiente de guardar'
+                                  : 'Guardado Automático',
+                              style: textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: hasRetryPending
+                                    ? colorScheme.onErrorContainer
+                                    : null,
                               ),
-                            ),
-                            icon: isSaving
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.2,
-                                    ),
-                                  )
-                                : const Icon(Icons.check_circle_outline),
-                            label: Text(
-                              isSaving
-                                  ? 'Guardando sesión...'
-                                  : 'Guardar Sesión',
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  );
-                },
+                      const SizedBox(height: 8),
+                      Text(
+                        subtitle,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: hasRetryPending
+                              ? colorScheme.onErrorContainer
+                              : colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        key: const Key('finish_and_save_session_button'),
+                        onPressed: canRetry ? onRetrySave : null,
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              hasRetryPending ? colorScheme.error : null,
+                          foregroundColor:
+                              hasRetryPending ? colorScheme.onError : null,
+                          minimumSize: const Size.fromHeight(48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                ),
+                              )
+                            : Icon(buttonIcon),
+                        label: Text(buttonLabel),
+                      ),
+                    ],
+                  ),
+                ),
               );
             },
           ),

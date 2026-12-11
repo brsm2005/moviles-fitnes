@@ -18,6 +18,10 @@ create table if not exists public.workout_sessions (
 create index if not exists idx_workout_sessions_created_at
   on public.workout_sessions (created_at desc);
 
+-- Permisos SQL para los roles públicos de Supabase (anon y authenticated)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.workout_sessions to anon, authenticated;
+
 -- Habilita Row Level Security (ajusta las políticas según tu esquema de autenticación)
 alter table public.workout_sessions enable row level security;
 
@@ -25,5 +29,6 @@ drop policy if exists "Allow anon CRUD workout_sessions" on public.workout_sessi
 create policy "Allow anon CRUD workout_sessions"
   on public.workout_sessions
   for all
+  to anon, authenticated
   using (true)
   with check (true);

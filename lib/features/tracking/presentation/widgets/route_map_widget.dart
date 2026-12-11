@@ -8,25 +8,129 @@ import '../../data/datasources/gps_datasource.dart';
 import '../../domain/entities/location_point.dart';
 
 /// [CustomPainter] que renderiza en tiempo real una ruta GPS con punto inicial
-/// verde y punto final rojo, preservando las proporciones geográficas.
+/// verde, posición actual azul durante el recorrido y punto final rojo al
+/// finalizar, alineándose pixel a pixel con los tiles Web Mercator de
+/// OpenStreetMap cuando se proporcionan las coordenadas de viewport.
 class RoutePainter extends CustomPainter {
   final List<LocationPoint> points;
   final Color routeColor;
   final Color startPointColor;
+  final Color currentPointColor;
   final Color endPointColor;
   final Color gridColor;
   final double strokeWidth;
   final double padding;
+  final bool showGrid;
+  final bool isRouteFinished;
+  final double? mapCenterLat;
+  final double? mapCenterLon;
+  final int? mapZoom;
 
   const RoutePainter({
     required this.points,
     this.routeColor = const Color(0xFF00897B),
     this.startPointColor = Colors.green,
+    this.currentPointColor = const Color(0xFF1976D2),
     this.endPointColor = Colors.red,
     this.gridColor = const Color(0x1F000000),
     this.strokeWidth = 4.0,
     this.padding = 28.0,
+    this.showGrid = true,
+    this.isRouteFinished = true,
+    this.mapCenterLat,
+    this.mapCenterLon,
+    this.mapZoom,
   });
+
+  /// Convierte coordenadas geográficas `(lat, lon)` a coordenadas de píxel
+  /// global en proyección Web Mercator (EPSG:3857) para el nivel de [zoom].
+  static Offset latLngToWorldPixel(double lat, double lon, int zoom) {
+    final double clampedLat = lat.clamp(-85.05112878, 85.05112878);
+    final double worldSize = 256.0 * (1 << zoom);
+    final double x = (lon + 180.0) / 360.0 * worldSize;
+    final double latRad = clampedLat * pi / 180.0;
+    final double y =
+        (1.0 - log(tan(latRad) + 1.0 / cos(latRad)) / pi) / 2.0 * worldSize;
+    return Offset(x, y);
+  }
+
+  /// Calcula el centro geográfico y el nivel de zoom Web Mercator (3..18)
+  /// apropiado para encuadrar todos los [points] dentro de [size].
+  static ({double centerLat, double centerLon, int zoom}) computeMapViewport(
+    List<LocationPoint> points,
+    Size size, {
+    int defaultZoom = 17,
+    int minZoom = 3,
+    int maxZoom = 18,
+    double padding = 40.0,
+  }) {
+    if (points.isEmpty) {
+      return (centerLat: 0.0, centerLon: 0.0, zoom: defaultZoom);
+    }
+    if (points.length == 1) {
+      return (
+        centerLat: points.first.latitude,
+        centerLon: points.first.longitude,
+        zoom: defaultZoom.clamp(minZoom, maxZoom),
+      );
+    }
+
+    double minLat = points.first.latitude;
+    double maxLat = points.first.latitude;
+    double minLon = points.first.longitude;
+    double maxLon = points.first.longitude;
+
+    for (final LocationPoint p in points) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLon) minLon = p.longitude;
+      if (p.longitude > maxLon) maxLon = p.longitude;
+    }
+
+    final double centerLat = (minLat + maxLat) / 2.0;
+    final double centerLon = (minLon + maxLon) / 2.0;
+    final double usableWidth = max(60.0, size.width - padding * 2);
+    final double usableHeight = max(60.0, size.height - padding * 2);
+
+    int chosenZoom = minZoom;
+    for (int z = defaultZoom.clamp(minZoom, maxZoom); z >= minZoom; z--) {
+      final Offset topLeft = latLngToWorldPixel(maxLat, minLon, z);
+      final Offset bottomRight = latLngToWorldPixel(minLat, maxLon, z);
+      final double spanX = (bottomRight.dx - topLeft.dx).abs();
+      final double spanY = (bottomRight.dy - topLeft.dy).abs();
+
+      if (spanX <= usableWidth && spanY <= usableHeight) {
+        chosenZoom = z;
+        break;
+      }
+    }
+
+    return (
+      centerLat: centerLat,
+      centerLon: centerLon,
+      zoom: chosenZoom,
+    );
+  }
+
+  /// Proyecta [points] al canvas usando la misma proyección Web Mercator que
+  /// los tiles del mapa de calles.
+  static List<Offset> projectPointsOnMap(
+    List<LocationPoint> points,
+    Size size, {
+    required double centerLat,
+    required double centerLon,
+    required int zoom,
+  }) {
+    if (points.isEmpty) return const [];
+    final Offset centerWorld = latLngToWorldPixel(centerLat, centerLon, zoom);
+    final double viewLeft = centerWorld.dx - size.width / 2.0;
+    final double viewTop = centerWorld.dy - size.height / 2.0;
+
+    return points.map((LocationPoint p) {
+      final Offset world = latLngToWorldPixel(p.latitude, p.longitude, zoom);
+      return Offset(world.dx - viewLeft, world.dy - viewTop);
+    }).toList();
+  }
 
   /// Proyecta coordenadas geográficas ([LocationPoint]) al plano 2D del canvas
   /// con el norte hacia arriba y corrección de aspecto por latitud.
@@ -101,15 +205,26 @@ class RoutePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    _drawGrid(canvas, size);
+    if (showGrid) {
+      _drawGrid(canvas, size);
+    }
 
     if (points.isEmpty) return;
 
-    final List<Offset> projected = projectPoints(
-      points,
-      size,
-      padding: padding,
-    );
+    final List<Offset> projected =
+        (mapCenterLat != null && mapCenterLon != null && mapZoom != null)
+            ? projectPointsOnMap(
+                points,
+                size,
+                centerLat: mapCenterLat!,
+                centerLon: mapCenterLon!,
+                zoom: mapZoom!,
+              )
+            : projectPoints(
+                points,
+                size,
+                padding: padding,
+              );
 
     if (projected.length >= 2) {
       final Path path = Path()..moveTo(projected.first.dx, projected.first.dy);
@@ -119,7 +234,7 @@ class RoutePainter extends CustomPainter {
 
       // Trazo suave de resplandor bajo la ruta principal.
       final Paint glowPaint = Paint()
-        ..color = routeColor.withValues(alpha: 0.22)
+        ..color = routeColor.withValues(alpha: 0.28)
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth + 5.0
         ..strokeCap = StrokeCap.round
@@ -138,12 +253,19 @@ class RoutePainter extends CustomPainter {
       canvas.drawPath(path, linePaint);
     }
 
-    // Punto inicial en verde.
+    // Punto inicial en verde (marcado al comenzar el recorrido).
     _drawMarker(canvas, projected.first, startPointColor);
 
-    // Punto final en rojo cuando hay al menos dos puntos en la ruta.
-    if (projected.length >= 2) {
-      _drawMarker(canvas, projected.last, endPointColor);
+    // Mientras el recorrido está en curso, se muestra la posición actual en azul;
+    // el marcador rojo de Fin solo se coloca al finalizar el recorrido.
+    if (isRouteFinished) {
+      if (projected.length >= 2) {
+        _drawMarker(canvas, projected.last, endPointColor);
+      } else {
+        _drawFinishRing(canvas, projected.first, endPointColor);
+      }
+    } else if (projected.length >= 2) {
+      _drawMarker(canvas, projected.last, currentPointColor);
     }
   }
 
@@ -184,25 +306,36 @@ class RoutePainter extends CustomPainter {
     canvas.drawCircle(center, 6.2, dotPaint);
   }
 
+  void _drawFinishRing(Canvas canvas, Offset center, Color color) {
+    final Paint ringPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.0
+      ..isAntiAlias = true;
+    canvas.drawCircle(center, 11.5, ringPaint);
+  }
+
   @override
   bool shouldRepaint(covariant RoutePainter oldDelegate) {
     return !listEquals(oldDelegate.points, points) ||
         oldDelegate.routeColor != routeColor ||
         oldDelegate.startPointColor != startPointColor ||
+        oldDelegate.currentPointColor != currentPointColor ||
         oldDelegate.endPointColor != endPointColor ||
         oldDelegate.gridColor != gridColor ||
         oldDelegate.strokeWidth != strokeWidth ||
-        oldDelegate.padding != padding;
+        oldDelegate.padding != padding ||
+        oldDelegate.showGrid != showGrid ||
+        oldDelegate.isRouteFinished != isRouteFinished ||
+        oldDelegate.mapCenterLat != mapCenterLat ||
+        oldDelegate.mapCenterLon != mapCenterLon ||
+        oldDelegate.mapZoom != mapZoom;
   }
 }
 
-/// Widget que dibuja la ruta GPS en tiempo real mediante [CustomPaint] ([RoutePainter])
-/// y muestra las métricas de Distancia (km), Tiempo, Velocidad promedio (km/h) y Calorías.
-///
-/// Puede operar de dos maneras:
-/// 1. Modo controlado: pasando una instancia reactiva de [route] (por ejemplo desde un BLoC).
-/// 2. Modo autónomo en tiempo real: pasando [gpsDataSource] para iniciar/detener el
-///    seguimiento directamente desde el stream GPS de `geolocator`.
+/// Widget que muestra un mapa real de calles (OpenStreetMap) y dibuja encima la
+/// ruta GPS en tiempo real mediante [CustomPaint] ([RoutePainter]), junto con
+/// Distancia (km), Tiempo, Velocidad promedio (km/h) y Calorías.
 class RouteMapWidget extends StatefulWidget {
   final Route? route;
   final GpsDataSource? gpsDataSource;
@@ -211,6 +344,8 @@ class RouteMapWidget extends StatefulWidget {
   final double mapHeight;
   final bool showControls;
   final ValueChanged<Route>? onRouteUpdated;
+  final VoidCallback? onTrackingStarted;
+  final ValueChanged<Route>? onTrackingFinished;
 
   const RouteMapWidget({
     super.key,
@@ -221,6 +356,8 @@ class RouteMapWidget extends StatefulWidget {
     this.mapHeight = 260.0,
     bool? showControls,
     this.onRouteUpdated,
+    this.onTrackingStarted,
+    this.onTrackingFinished,
   }) : showControls = showControls ?? (gpsDataSource != null);
 
   /// Formatea una [Duration] en formato `HH:MM:SS`.
@@ -239,11 +376,29 @@ class RouteMapWidget extends StatefulWidget {
 }
 
 class _RouteMapWidgetState extends State<RouteMapWidget> {
+  /// Precisión GPS máxima aceptada (en metros) para añadir puntos en ruta.
+  /// Evita que lecturas imprecisas en interiores generen rayas falsas.
+  static const double _maxAcceptableAccuracyMeters = 30.0;
+
+  /// Desplazamiento mínimo absoluto (en metros) para considerar movimiento real.
+  static const double _minMovementMeters = 5.0;
+
+  /// Distancia mínima (en metros) para evaluar un salto GPS anómalo.
+  static const double _minTeleportDistanceMeters = 200.0;
+
+  /// Salto máximo absoluto permitido entre dos puntos consecutivos (50 km).
+  static const double _maxSingleStepMeters = 50000.0;
+
+  /// Velocidad máxima plausible entre dos puntos consecutivos (km/h).
+  /// Permite pruebas en emulador a 4X sin aceptar teletransportaciones GPS.
+  static const double _maxPlausibleJumpSpeedKmh = 180.0;
+
   Route _internalRoute = const Route();
   bool _internalTracking = false;
   DateTime? _trackingStartedAt;
   Duration _liveElapsed = Duration.zero;
   String? _errorMessage;
+  int _zoomDelta = 0;
 
   StreamSubscription<LocationPoint>? _positionSubscription;
   Timer? _elapsedTimer;
@@ -299,11 +454,14 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
     final GpsDataSource? dataSource = widget.gpsDataSource;
     if (dataSource == null || _internalTracking) return;
 
+    widget.onTrackingStarted?.call();
+
     setState(() {
       _errorMessage = null;
       _internalTracking = true;
       _trackingStartedAt = DateTime.now();
       _liveElapsed = Duration.zero;
+      _zoomDelta = 0;
       _internalRoute = Route(startTime: _trackingStartedAt);
     });
 
@@ -338,7 +496,73 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
     }
   }
 
+  bool _isAnomalousJump(LocationPoint previous, LocationPoint next) {
+    final double deltaMeters = previous.distanceTo(next);
+    if (deltaMeters >= _maxSingleStepMeters) {
+      return true;
+    }
+    if (deltaMeters < _minTeleportDistanceMeters) {
+      return false;
+    }
+
+    final int diffMs =
+        next.timestamp.difference(previous.timestamp).abs().inMilliseconds;
+    final double elapsedSeconds = max(1.0, diffMs / 1000.0);
+    final double speedKmh = (deltaMeters / 1000.0) / (elapsedSeconds / 3600.0);
+    return speedKmh > _maxPlausibleJumpSpeedKmh;
+  }
+
+  /// Filtra la deriva (ruido GPS) cuando el teléfono está quieto o con mala
+  /// señal en interiores para evitar trazos en zigzag y distancia falsa.
+  bool _isStationaryDrift(LocationPoint previous, LocationPoint next) {
+    if (next.accuracy > _maxAcceptableAccuracyMeters) {
+      return true;
+    }
+
+    final double deltaMeters = previous.distanceTo(next);
+    final double dynamicThreshold = next.accuracy > 0
+        ? max(_minMovementMeters, min(next.accuracy * 0.85, 18.0))
+        : _minMovementMeters;
+
+    if (deltaMeters < dynamicThreshold) {
+      return true;
+    }
+
+    if (next.accuracy > 8.0 &&
+        next.speed < 0.4 &&
+        deltaMeters < next.accuracy * 1.2) {
+      return true;
+    }
+
+    return false;
+  }
+
   void _appendPoint(LocationPoint point) {
+    if (_internalRoute.points.isNotEmpty) {
+      final LocationPoint previous = _internalRoute.points.last;
+      if (_isAnomalousJump(previous, point)) {
+        if (_internalRoute.points.length == 1) {
+          // El primer punto era una ubicación cacheada obsoleta (p. ej. ubicación
+          // por defecto del emulador antes de reproducir la ruta): reemplazarlo.
+          final DateTime restartedAt = DateTime.now();
+          setState(() {
+            _trackingStartedAt = restartedAt;
+            _liveElapsed = Duration.zero;
+            _internalRoute = Route(
+              points: [point],
+              startTime: restartedAt,
+            );
+          });
+          widget.onRouteUpdated?.call(_internalRoute);
+        }
+        return;
+      }
+
+      if (_isStationaryDrift(previous, point)) {
+        return;
+      }
+    }
+
     setState(() {
       _internalRoute = _internalRoute.addPoint(point);
     });
@@ -346,6 +570,7 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
   }
 
   void _stopTracking({String? errorMessage}) {
+    final bool wasTracking = _internalTracking;
     _positionSubscription?.cancel();
     _positionSubscription = null;
     _elapsedTimer?.cancel();
@@ -354,13 +579,21 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
     setState(() {
       _internalTracking = false;
       if (_internalRoute.points.isNotEmpty) {
-        _internalRoute = _internalRoute.copyWith(endTime: DateTime.now());
+        final DateTime now = DateTime.now();
+        final DateTime lastPointTime = _internalRoute.points.last.timestamp;
+        final DateTime effectiveEnd =
+            lastPointTime.isAfter(now) ? lastPointTime : now;
+        _internalRoute = _internalRoute.copyWith(endTime: effectiveEnd);
       }
       if (errorMessage != null) {
         _errorMessage = errorMessage;
       }
     });
     widget.onRouteUpdated?.call(_internalRoute);
+
+    if (wasTracking && errorMessage == null) {
+      widget.onTrackingFinished?.call(_internalRoute);
+    }
   }
 
   void _resetRoute() {
@@ -374,6 +607,7 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
       _trackingStartedAt = null;
       _liveElapsed = Duration.zero;
       _errorMessage = null;
+      _zoomDelta = 0;
       _internalRoute = const Route();
     });
     widget.onRouteUpdated?.call(_internalRoute);
@@ -392,6 +626,8 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
     final Route route = _effectiveRoute;
     final Duration duration = _effectiveDuration;
     final double averageSpeed = _effectiveAverageSpeed;
+    final bool isRouteFinished =
+        !_effectiveIsTracking && route.points.isNotEmpty && route.endTime != null;
 
     return Card(
       elevation: 0,
@@ -406,7 +642,7 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Encabezado con estado en vivo y leyenda Inicio / Fin.
+            // Encabezado con estado en vivo o finalizado.
             Row(
               children: [
                 Icon(Icons.route, color: colorScheme.primary, size: 22),
@@ -444,12 +680,38 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                         ),
                       ],
                     ),
+                  )
+                else if (isRouteFinished)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.flag_rounded, size: 12, color: Colors.red),
+                        SizedBox(width: 4),
+                        Text(
+                          'Finalizado',
+                          style: TextStyle(
+                            color: Colors.red,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
               ],
             ),
             const SizedBox(height: 12),
 
-            // Lienzo CustomPaint con RoutePainter.
+            // Mapa real de calles (OpenStreetMap) + trazado CustomPaint con RoutePainter.
             ClipRRect(
               borderRadius: BorderRadius.circular(16),
               child: Container(
@@ -459,94 +721,192 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: colorScheme.outlineVariant),
                 ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    CustomPaint(
-                      key: const Key('route_map_custom_paint'),
-                      painter: RoutePainter(
-                        points: route.points,
-                        routeColor: colorScheme.primary,
-                        gridColor: colorScheme.outlineVariant.withValues(
-                          alpha: 0.45,
-                        ),
-                      ),
-                      size: Size.infinite,
-                    ),
+                child: LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) {
+                    final Size viewportSize = Size(
+                      constraints.maxWidth,
+                      constraints.maxHeight,
+                    );
+                    final bool hasPoints = route.points.isNotEmpty;
+                    final ({double centerLat, double centerLon, int zoom})
+                        baseViewport = RoutePainter.computeMapViewport(
+                      route.points,
+                      viewportSize,
+                    );
+                    final int effectiveZoom =
+                        (baseViewport.zoom + _zoomDelta).clamp(3, 18);
 
-                    if (route.points.isEmpty)
-                      Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.gps_fixed,
-                              size: 36,
-                              color: colorScheme.onSurfaceVariant.withValues(
-                                alpha: 0.6,
-                              ),
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (hasPoints)
+                          _OsmMapTileLayer(
+                            key: const Key('osm_map_tile_layer'),
+                            centerLat: baseViewport.centerLat,
+                            centerLon: baseViewport.centerLon,
+                            zoom: effectiveZoom,
+                            viewportSize: viewportSize,
+                          ),
+
+                        CustomPaint(
+                          key: const Key('route_map_custom_paint'),
+                          painter: RoutePainter(
+                            points: route.points,
+                            routeColor: colorScheme.primary,
+                            gridColor: colorScheme.outlineVariant.withValues(
+                              alpha: 0.45,
                             ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _effectiveIsTracking
-                                  ? 'Esperando señal GPS...'
-                                  : 'Sin puntos de ruta registrados',
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
+                            showGrid: !hasPoints,
+                            isRouteFinished: isRouteFinished,
+                            mapCenterLat:
+                                hasPoints ? baseViewport.centerLat : null,
+                            mapCenterLon:
+                                hasPoints ? baseViewport.centerLon : null,
+                            mapZoom: hasPoints ? effectiveZoom : null,
+                          ),
+                          size: Size.infinite,
+                        ),
+
+                        if (!hasPoints)
+                          Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.gps_fixed,
+                                  size: 36,
+                                  color: colorScheme.onSurfaceVariant
+                                      .withValues(alpha: 0.6),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _effectiveIsTracking
+                                      ? 'Esperando señal GPS...'
+                                      : 'Inicia el recorrido para marcar tu punto de Inicio',
+                                  textAlign: TextAlign.center,
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
+                          ),
 
-                    // Leyenda de punto inicial verde y punto final rojo.
-                    Positioned(
-                      left: 10,
-                      bottom: 10,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colorScheme.surface.withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: colorScheme.outlineVariant),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _LegendDot(color: Colors.green, label: 'Inicio'),
-                            SizedBox(width: 12),
-                            _LegendDot(color: Colors.red, label: 'Fin'),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // Indicador cardinal Norte.
-                    Positioned(
-                      right: 10,
-                      top: 10,
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: colorScheme.surface.withValues(alpha: 0.9),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: colorScheme.outlineVariant),
-                        ),
-                        child: Text(
-                          'N',
-                          style: textTheme.labelSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: colorScheme.onSurfaceVariant,
+                        // Leyenda de Inicio (verde), Actual (azul en vivo) y Fin (rojo al finalizar).
+                        Positioned(
+                          left: 10,
+                          bottom: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colorScheme.surface.withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(999),
+                              border:
+                                  Border.all(color: colorScheme.outlineVariant),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const _LegendDot(
+                                  color: Colors.green,
+                                  label: 'Inicio',
+                                ),
+                                if (_effectiveIsTracking) ...[
+                                  const SizedBox(width: 10),
+                                  const _LegendDot(
+                                    color: Color(0xFF1976D2),
+                                    label: 'Actual',
+                                  ),
+                                ],
+                                const SizedBox(width: 10),
+                                const _LegendDot(
+                                  color: Colors.red,
+                                  label: 'Fin',
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                  ],
+
+                        // Atribución de OpenStreetMap cuando se muestran tiles reales.
+                        if (hasPoints)
+                          Positioned(
+                            right: 10,
+                            bottom: 10,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color:
+                                    colorScheme.surface.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '© OpenStreetMap',
+                                style: textTheme.labelSmall?.copyWith(
+                                  fontSize: 10,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+
+                        // Indicador cardinal Norte y controles de zoom.
+                        Positioned(
+                          right: 10,
+                          top: 10,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 28,
+                                height: 28,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: colorScheme.surface
+                                      .withValues(alpha: 0.92),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: colorScheme.outlineVariant,
+                                  ),
+                                ),
+                                child: Text(
+                                  'N',
+                                  style: textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                              if (hasPoints) ...[
+                                const SizedBox(height: 6),
+                                _MapZoomButton(
+                                  icon: Icons.add,
+                                  tooltip: 'Acercar mapa',
+                                  onPressed: effectiveZoom < 18
+                                      ? () => setState(() => _zoomDelta += 1)
+                                      : null,
+                                ),
+                                const SizedBox(height: 4),
+                                _MapZoomButton(
+                                  icon: Icons.remove,
+                                  tooltip: 'Alejar mapa',
+                                  onPressed: effectiveZoom > 3
+                                      ? () => setState(() => _zoomDelta -= 1)
+                                      : null,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
@@ -633,12 +993,12 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                           : _startTracking,
                       icon: Icon(
                         _internalTracking
-                            ? Icons.stop_circle_outlined
+                            ? Icons.flag_outlined
                             : Icons.play_arrow_rounded,
                       ),
                       label: Text(
                         _internalTracking
-                            ? 'Detener recorrido'
+                            ? 'Finalizar recorrido'
                             : 'Iniciar recorrido',
                       ),
                     ),
@@ -746,6 +1106,125 @@ class _MetricTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Capa de tiles reales de OpenStreetMap proyectados en Web Mercator para
+/// mostrar calles, avenidas y referencias reales bajo la ruta GPS.
+class _OsmMapTileLayer extends StatelessWidget {
+  static const double _tileSize = 256.0;
+  static const Map<String, String> _tileHeaders = <String, String>{
+    'User-Agent': 'FitnessTrackerApp/1.0 (Android; Flutter)',
+  };
+
+  final double centerLat;
+  final double centerLon;
+  final int zoom;
+  final Size viewportSize;
+
+  const _OsmMapTileLayer({
+    super.key,
+    required this.centerLat,
+    required this.centerLon,
+    required this.zoom,
+    required this.viewportSize,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (viewportSize.width <= 0 || viewportSize.height <= 0) {
+      return const SizedBox.shrink();
+    }
+
+    final int tilesPerAxis = 1 << zoom;
+    final Offset centerWorld =
+        RoutePainter.latLngToWorldPixel(centerLat, centerLon, zoom);
+    final double viewLeft = centerWorld.dx - viewportSize.width / 2.0;
+    final double viewTop = centerWorld.dy - viewportSize.height / 2.0;
+
+    final int minTileX = (viewLeft / _tileSize).floor();
+    final int maxTileX = ((viewLeft + viewportSize.width) / _tileSize).floor();
+    final int minTileY =
+        (viewTop / _tileSize).floor().clamp(0, tilesPerAxis - 1);
+    final int maxTileY = ((viewTop + viewportSize.height) / _tileSize)
+        .floor()
+        .clamp(0, tilesPerAxis - 1);
+
+    final List<Widget> tiles = <Widget>[];
+    for (int tx = minTileX; tx <= maxTileX; tx++) {
+      final int wrappedX = ((tx % tilesPerAxis) + tilesPerAxis) % tilesPerAxis;
+      for (int ty = minTileY; ty <= maxTileY; ty++) {
+        final double left = tx * _tileSize - viewLeft;
+        final double top = ty * _tileSize - viewTop;
+        final String url =
+            'https://tile.openstreetmap.org/$zoom/$wrappedX/$ty.png';
+
+        tiles.add(
+          Positioned(
+            left: left,
+            top: top,
+            width: _tileSize,
+            height: _tileSize,
+            child: Image.network(
+              url,
+              headers: _tileHeaders,
+              fit: BoxFit.fill,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            ),
+          ),
+        );
+      }
+    }
+
+    return ColoredBox(
+      color: const Color(0xFFE8ECEF),
+      child: Stack(
+        clipBehavior: Clip.hardEdge,
+        children: tiles,
+      ),
+    );
+  }
+}
+
+class _MapZoomButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  const _MapZoomButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: colorScheme.surface.withValues(alpha: 0.92),
+        shape: CircleBorder(
+          side: BorderSide(color: colorScheme.outlineVariant),
+        ),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 28,
+            height: 28,
+            child: Icon(
+              icon,
+              size: 16,
+              color: onPressed != null
+                  ? colorScheme.onSurface
+                  : colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+            ),
+          ),
+        ),
       ),
     );
   }

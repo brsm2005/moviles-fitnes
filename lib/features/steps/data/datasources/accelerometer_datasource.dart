@@ -74,31 +74,42 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
   /// Cantidad mínima de muestras consecutivas para confirmar cambio de estado.
   static const int defaultMinConsecutiveSamples = 3;
 
-  /// Umbral calibrado de impacto brusco para detección de caídas (`> 24 m/s²`).
-  static const double defaultFallImpactThreshold = 24.0;
+  /// Umbral calibrado de impacto fuerte para detección de caídas sin caída libre
+  /// previa (`> 34 m/s²` ≈ 3.5g). Evita falsos positivos al apoyar el teléfono.
+  static const double defaultFallImpactThreshold = 34.0;
+
+  /// Umbral de impacto cuando inmediatamente antes se detectó una caída libre
+  /// (`< 6.0 m/s²`), propio de una caída real (`> 28 m/s²`).
+  static const double defaultFallImpactAfterFreeFallThreshold = 28.0;
+
+  /// Umbral de aceleración reducida que indica una fase breve de caída libre.
+  static const double defaultFreeFallThreshold = 6.0;
+
+  /// Ventana previa al impacto en la que una fase de caída libre sigue vigente.
+  static const Duration defaultFreeFallWindow = Duration(milliseconds: 700);
 
   /// Banda de magnitud cercana a 1g que representa inmovilidad post-impacto.
-  static const double defaultFallImmobilityMinMagnitude = 7.0;
-  static const double defaultFallImmobilityMaxMagnitude = 11.5;
+  static const double defaultFallImmobilityMinMagnitude = 8.2;
+  static const double defaultFallImmobilityMaxMagnitude = 11.2;
 
   /// Cambio mínimo de ángulo (en grados) considerado cambio brusco de orientación.
-  static const double defaultFallOrientationChangeDegrees = 45.0;
+  static const double defaultFallOrientationChangeDegrees = 55.0;
 
   /// Ventana máxima tras el impacto para confirmar inmovilidad/orientación.
   static const Duration defaultFallVerificationWindow =
-      Duration(milliseconds: 3000);
+      Duration(milliseconds: 4000);
 
   /// Duración mínima de inmovilidad post-impacto sin cambio de orientación.
   static const Duration defaultFallImmobilityDuration =
-      Duration(milliseconds: 1000);
+      Duration(milliseconds: 2000);
 
   /// Duración mínima de inmovilidad cuando además hubo cambio brusco de orientación.
   static const Duration defaultFallImmobilityWithOrientationDuration =
-      Duration(milliseconds: 500);
+      Duration(milliseconds: 1200);
 
   /// Muestras mínimas de inmovilidad tras impacto.
-  static const int defaultFallImmobilityMinSamples = 3;
-  static const int defaultFallImmobilityWithOrientationMinSamples = 2;
+  static const int defaultFallImmobilityMinSamples = 4;
+  static const int defaultFallImmobilityWithOrientationMinSamples = 3;
 
   /// Tiempo de enfriamiento para evitar alertas duplicadas por un mismo golpe.
   static const Duration defaultFallCooldown = Duration(seconds: 5);
@@ -113,6 +124,9 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
   final Duration debounceDuration;
   final int minConsecutiveSamples;
   final double fallImpactThreshold;
+  final double fallImpactAfterFreeFallThreshold;
+  final double freeFallThreshold;
+  final Duration freeFallWindow;
   final double fallImmobilityMinMagnitude;
   final double fallImmobilityMaxMagnitude;
   final double fallOrientationChangeDegrees;
@@ -137,6 +151,7 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
   DateTime? _lastStepTimestamp;
 
   _OrientationVector? _baselineOrientation;
+  DateTime? _lastFreeFallTimestamp;
   bool _pendingFallVerification = false;
   DateTime? _impactTimestamp;
   DateTime? _immobilityStartTimestamp;
@@ -150,6 +165,10 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
     this.debounceDuration = defaultDebounceDuration,
     this.minConsecutiveSamples = defaultMinConsecutiveSamples,
     this.fallImpactThreshold = defaultFallImpactThreshold,
+    this.fallImpactAfterFreeFallThreshold =
+        defaultFallImpactAfterFreeFallThreshold,
+    this.freeFallThreshold = defaultFreeFallThreshold,
+    this.freeFallWindow = defaultFreeFallWindow,
     this.fallImmobilityMinMagnitude = defaultFallImmobilityMinMagnitude,
     this.fallImmobilityMaxMagnitude = defaultFallImmobilityMaxMagnitude,
     this.fallOrientationChangeDegrees = defaultFallOrientationChangeDegrees,
@@ -333,14 +352,27 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
         _baselineOrientation = currentOrientation;
       }
 
+      // Registrar fase breve de caída libre (< 6.0 m/s²) previa al impacto.
+      if (rawMagnitude < freeFallThreshold) {
+        _lastFreeFallTimestamp = timestamp;
+      }
+
+      final bool hadRecentFreeFall = _lastFreeFallTimestamp != null &&
+          timestamp.difference(_lastFreeFallTimestamp!) <= freeFallWindow;
+
       final bool inCooldown = _lastFallConfirmedAt != null &&
           timestamp.difference(_lastFallConfirmedAt!) < fallCooldown;
 
-      if (!inCooldown && rawMagnitude > fallImpactThreshold) {
+      final double requiredImpact = hadRecentFreeFall
+          ? fallImpactAfterFreeFallThreshold
+          : fallImpactThreshold;
+
+      if (!inCooldown && rawMagnitude > requiredImpact) {
         _pendingFallVerification = true;
         _impactTimestamp = timestamp;
         _immobilityStartTimestamp = null;
         _immobilitySamples = 0;
+        _lastFreeFallTimestamp = null;
       }
 
       return false;
@@ -415,6 +447,7 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
     _wasAboveStepThreshold = false;
     _lastStepTimestamp = null;
     _baselineOrientation = null;
+    _lastFreeFallTimestamp = null;
     _clearPendingFall();
     _lastFallConfirmedAt = null;
   }

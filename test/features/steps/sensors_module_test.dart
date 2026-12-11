@@ -195,53 +195,94 @@ void main() {
   });
 
   group('AccelerometerDataSourceImpl - Detección de Caídas', () {
-    test('detecta caída tras impacto > 24 m/s² seguido de cambio brusco de orientación e inmovilidad', () {
+    test('NO detecta caída falsa al dejar el teléfono sobre una mesa (golpe moderado sin caída libre)', () {
+      final dataSource = AccelerometerDataSourceImpl();
+      final t0 = DateTime(2026, 1, 1, 9, 0, 0);
+
+      // Orientación vertical en mano: (0, 9.8, 0).
+      dataSource.processEvent(AccelerometerEvent(0.0, 9.8, 0.0, t0));
+
+      // Al apoyar el teléfono sobre una mesa: leve golpe de 25 m/s² sin caída libre previa.
+      final tableTap = dataSource.processEvent(
+        AccelerometerEvent(0.0, 25.0, 0.0, t0.add(const Duration(milliseconds: 200))),
+      );
+      expect(tableTap.activityType, isNot(ActivityType.fall));
+      expect(dataSource.hasPendingFallVerification, isFalse);
+
+      // Queda horizontal inmóvil en la mesa durante 2 segundos: NO debe disparar alerta.
+      for (int i = 1; i <= 5; i++) {
+        final rest = dataSource.processEvent(
+          AccelerometerEvent(
+            0.0,
+            0.0,
+            9.8,
+            t0.add(Duration(milliseconds: 200 + i * 400)),
+          ),
+        );
+        expect(rest.activityType, isNot(ActivityType.fall));
+      }
+    });
+
+    test('detecta caída real tras caída libre + impacto > 28 m/s² + cambio de orientación e inmovilidad sostenida', () {
       final dataSource = AccelerometerDataSourceImpl();
       final t0 = DateTime(2026, 1, 1, 9, 0, 0);
 
       // Orientación inicial vertical: gravedad en eje Y (0, 9.8, 0).
       dataSource.processEvent(AccelerometerEvent(0.0, 9.8, 0.0, t0));
 
-      // Impacto brusco > 24 m/s² (28.0 m/s²).
+      // Breve fase de caída libre (< 6.0 m/s²).
+      dataSource.processEvent(
+        AccelerometerEvent(0.0, 3.0, 0.0, t0.add(const Duration(milliseconds: 150))),
+      );
+
+      // Impacto tras caída libre (> 28 m/s²).
       final impact = dataSource.processEvent(
-        AccelerometerEvent(0.0, 28.0, 0.0, t0.add(const Duration(milliseconds: 200))),
+        AccelerometerEvent(0.0, 30.0, 0.0, t0.add(const Duration(milliseconds: 300))),
       );
       expect(impact.activityType, isNot(ActivityType.fall));
       expect(dataSource.hasPendingFallVerification, isTrue);
 
-      // Post-impacto: teléfono en horizontal (0, 0, 9.8) -> cambio de 90° e inmóvil 600 ms.
+      // Post-impacto: teléfono en horizontal (0, 0, 9.8) -> cambio de 90° e inmóvil >= 1.2s (>= 3 muestras).
       final post1 = dataSource.processEvent(
-        AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 400))),
+        AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 500))),
       );
       expect(post1.activityType, isNot(ActivityType.fall));
 
       final post2 = dataSource.processEvent(
-        AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 1000))),
+        AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 1100))),
       );
-      expect(post2.activityType, ActivityType.fall);
+      expect(post2.activityType, isNot(ActivityType.fall));
+
+      final post3 = dataSource.processEvent(
+        AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 1800))),
+      );
+      expect(post3.activityType, ActivityType.fall);
     });
 
-    test('detecta caída tras impacto > 24 m/s² seguido de inmovilidad sostenida (1s)', () {
+    test('detecta caída tras impacto fuerte > 34 m/s² seguido de inmovilidad sostenida (2s)', () {
       final dataSource = AccelerometerDataSourceImpl();
       final t0 = DateTime(2026, 1, 1, 9, 0, 0);
 
       // Orientación inicial (0, 9.8, 0).
       dataSource.processEvent(AccelerometerEvent(0.0, 9.8, 0.0, t0));
 
-      // Impacto brusco de 26 m/s².
+      // Impacto fuerte de 36 m/s².
       dataSource.processEvent(
-        AccelerometerEvent(0.0, 26.0, 0.0, t0.add(const Duration(milliseconds: 100))),
+        AccelerometerEvent(0.0, 36.0, 0.0, t0.add(const Duration(milliseconds: 100))),
       );
 
-      // Inmovilidad en la misma orientación durante >= 1.0s (>= 3 muestras).
+      // Inmovilidad en la misma orientación durante >= 2.0s (>= 4 muestras).
       dataSource.processEvent(
-        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 300))),
+        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 400))),
       );
       dataSource.processEvent(
-        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 800))),
+        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 1100))),
+      );
+      dataSource.processEvent(
+        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 1800))),
       );
       final confirmed = dataSource.processEvent(
-        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 1400))),
+        AccelerometerEvent(0.0, 9.8, 0.0, t0.add(const Duration(milliseconds: 2500))),
       );
 
       expect(confirmed.activityType, ActivityType.fall);
@@ -253,14 +294,14 @@ void main() {
 
       dataSource.processEvent(AccelerometerEvent(0.0, 9.8, 0.0, t0));
 
-      // Pico de sacudida > 24 m/s².
+      // Pico de sacudida > 34 m/s².
       dataSource.processEvent(
-        AccelerometerEvent(0.0, 27.0, 0.0, t0.add(const Duration(milliseconds: 100))),
+        AccelerometerEvent(0.0, 36.0, 0.0, t0.add(const Duration(milliseconds: 100))),
       );
 
-      // Sigue agitando / moviéndose sin periodo de inmovilidad durante > 3s.
+      // Sigue agitando / moviéndose sin periodo de inmovilidad durante > 4s.
       bool fallDetected = false;
-      for (int i = 1; i <= 12; i++) {
+      for (int i = 1; i <= 15; i++) {
         final mag = i.isEven ? 16.5 : 14.0;
         final result = dataSource.processEvent(
           AccelerometerEvent(0.0, mag, 0.0, t0.add(Duration(milliseconds: 100 + i * 300))),
@@ -428,17 +469,23 @@ void main() {
         bloc.add(const StartActivityMonitoring());
         await tester.pump();
 
-        // Simular caída: orientación vertical -> impacto > 24 -> horizontal inmóvil.
+        // Simular caída real: vertical -> caída libre -> impacto > 28 -> horizontal inmóvil >= 1.2s.
         final t0 = DateTime(2026, 1, 1, 10, 0, 0);
         controller.add(AccelerometerEvent(0.0, 9.8, 0.0, t0));
         controller.add(
-          AccelerometerEvent(0.0, 29.0, 0.0, t0.add(const Duration(milliseconds: 100))),
+          AccelerometerEvent(0.0, 3.0, 0.0, t0.add(const Duration(milliseconds: 100))),
         );
         controller.add(
-          AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 300))),
+          AccelerometerEvent(0.0, 31.0, 0.0, t0.add(const Duration(milliseconds: 250))),
         );
         controller.add(
-          AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 900))),
+          AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 450))),
+        );
+        controller.add(
+          AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 1100))),
+        );
+        controller.add(
+          AccelerometerEvent(0.0, 0.0, 9.8, t0.add(const Duration(milliseconds: 1800))),
         );
 
         await tester.pump();
