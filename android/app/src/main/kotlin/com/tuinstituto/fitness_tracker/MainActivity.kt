@@ -1,7 +1,18 @@
 package com.tuinstituto.fitness_tracker
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.ContactsContract
+import android.telephony.SmsManager
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -16,10 +27,66 @@ class MainActivity : FlutterFragmentActivity(), BiometricHostApi {
     companion object {
         private const val ALERT_TONE_CHANNEL =
             "com.tuinstituto.fitness_tracker/alert_tone"
+        private const val EMERGENCY_CONTACT_CHANNEL =
+            "com.tuinstituto.fitness_tracker/emergency_contact"
     }
 
     private var toneGenerator: ToneGenerator? = null
     private var alertToneChannel: MethodChannel? = null
+    private var emergencyContactChannel: MethodChannel? = null
+    private var pendingContactResult: MethodChannel.Result? = null
+    private lateinit var contactPickerLauncher: ActivityResultLauncher<Intent>
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        contactPickerLauncher = registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { activityResult ->
+            val callback = pendingContactResult
+            pendingContactResult = null
+            if (callback == null) return@registerForActivityResult
+
+            if (activityResult.resultCode != Activity.RESULT_OK) {
+                callback.success(null)
+                return@registerForActivityResult
+            }
+
+            val contactUri = activityResult.data?.data
+            if (contactUri == null) {
+                callback.success(null)
+                return@registerForActivityResult
+            }
+
+            try {
+                val projection = arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                )
+                contentResolver.query(contactUri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+                        )
+                        val numberIdx = cursor.getColumnIndex(
+                            ContactsContract.CommonDataKinds.Phone.NUMBER
+                        )
+                        val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val phone = if (numberIdx >= 0) cursor.getString(numberIdx).orEmpty() else ""
+                        callback.success(
+                            mapOf(
+                                "name" to name.trim(),
+                                "phone" to phone.trim()
+                            )
+                        )
+                        return@registerForActivityResult
+                    }
+                }
+                callback.success(null)
+            } catch (error: Throwable) {
+                callback.error("CONTACT_PICK_ERROR", error.message, null)
+            }
+        }
+    }
 
     private val allowedAuthenticators: Int =
         BiometricManager.Authenticators.BIOMETRIC_STRONG or
@@ -48,12 +115,129 @@ class MainActivity : FlutterFragmentActivity(), BiometricHostApi {
                 }
             }
         }
+
+        emergencyContactChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            EMERGENCY_CONTACT_CHANNEL
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickContact" -> {
+                        if (pendingContactResult != null) {
+                            result.error(
+                                "ALREADY_ACTIVE",
+                                "Ya hay un selector de contactos abierto.",
+                                null
+                            )
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            pendingContactResult = result
+                            val pickIntent = Intent(
+                                Intent.ACTION_PICK,
+                                ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                            )
+                            contactPickerLauncher.launch(pickIntent)
+                        } catch (error: Throwable) {
+                            pendingContactResult = null
+                            result.error("CONTACT_PICK_UNAVAILABLE", error.message, null)
+                        }
+                    }
+                    "sendSms" -> {
+                        val phone = call.argument<String>("phone")?.trim().orEmpty()
+                        val message = call.argument<String>("message")?.trim().orEmpty()
+                        sendEmergencySms(phone, message, result)
+                    }
+                    "openDialer" -> {
+                        val number = call.argument<String>("number")?.trim().orEmpty()
+                        openPhoneDialer(number, result)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    private fun sendEmergencySms(
+        phone: String,
+        message: String,
+        result: MethodChannel.Result
+    ) {
+        if (phone.isBlank() || message.isBlank()) {
+            result.error("INVALID_ARGS", "Teléfono o mensaje vacío.", null)
+            return
+        }
+
+        val hasPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.SEND_SMS
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasPermission) {
+            result.error(
+                "SMS_PERMISSION_DENIED",
+                "No se ha concedido el permiso para enviar SMS.",
+                null
+            )
+            return
+        }
+
+        try {
+            val smsManager: SmsManager? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                getSystemService(SmsManager::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getDefault()
+            }
+
+            if (smsManager == null) {
+                result.error(
+                    "SMS_UNAVAILABLE",
+                    "El dispositivo no dispone de servicio SMS.",
+                    null
+                )
+                return
+            }
+
+            // divideMessage + sendMultipartTextMessage asegura el envío completo
+            // incluso con tildes/eñes (codificación UCS-2 de 70 caracteres por segmento).
+            val parts = smsManager.divideMessage(message)
+            smsManager.sendMultipartTextMessage(phone, null, parts, null, null)
+            result.success(true)
+        } catch (error: Throwable) {
+            result.error(
+                "SMS_SEND_FAILED",
+                error.message ?: "Error al enviar el SMS de emergencia.",
+                null
+            )
+        }
+    }
+
+    private fun openPhoneDialer(number: String, result: MethodChannel.Result) {
+        val targetNumber = number.ifBlank { "911" }
+        try {
+            val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+                data = Uri.parse("tel:$targetNumber")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(dialIntent)
+            result.success(true)
+        } catch (error: Throwable) {
+            result.error(
+                "DIALER_OPEN_FAILED",
+                error.message ?: "No se pudo abrir la app de teléfono.",
+                null
+            )
+        }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         BiometricHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, null)
         alertToneChannel?.setMethodCallHandler(null)
         alertToneChannel = null
+        emergencyContactChannel?.setMethodCallHandler(null)
+        emergencyContactChannel = null
+        pendingContactResult = null
         releaseToneGenerator()
         super.cleanUpFlutterEngine(flutterEngine)
     }

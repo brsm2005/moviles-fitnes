@@ -15,6 +15,7 @@ import '../../features/steps/domain/repositories/sensor_repository.dart';
 import '../../features/steps/presentation/bloc/activity_bloc.dart';
 import '../../features/tracking/data/datasources/gps_datasource.dart';
 import '../platform/biometric_api.g.dart';
+import '../services/emergency_contact_service.dart';
 import '../services/tts_service.dart';
 
 final GetIt sl = GetIt.instance;
@@ -51,9 +52,15 @@ Future<void> initDependencies() async {
     );
   }
 
-  // Core Services (TTS con flutter_tts)
+  // Core Services (TTS con flutter_tts y contacto de emergencia WhatsApp)
   if (!sl.isRegistered<TtsService>()) {
     sl.registerLazySingleton<TtsService>(() => TtsService());
+  }
+
+  if (!sl.isRegistered<EmergencyContactService>()) {
+    sl.registerLazySingleton<EmergencyContactService>(
+      () => EmergencyContactService(),
+    );
   }
 
   // Feature: Steps / Sensors (Acelerómetro con sensors_plus + caídas)

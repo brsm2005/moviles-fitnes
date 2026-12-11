@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/services/emergency_contact_service.dart';
 import '../../../../core/services/tts_service.dart';
 
 /// Función que abre el marcador telefónico predeterminado con el [uri] (`tel:911`)
@@ -13,8 +14,18 @@ typedef EmergencyDialerLauncher = Future<bool> Function(Uri uri);
 /// Función que reproduce un pitido breve de alerta.
 typedef AlertBeepPlayer = Future<void> Function();
 
+/// Función que dispara el envío automático del SMS de emergencia al [contact].
+typedef EmergencySmsSender = Future<EmergencySmsResult> Function(
+  EmergencyContact contact,
+  String message,
+);
+
 const MethodChannel _alertToneChannel = MethodChannel(
   'com.tuinstituto.fitness_tracker/alert_tone',
+);
+
+const MethodChannel _emergencyContactChannel = MethodChannel(
+  'com.tuinstituto.fitness_tracker/emergency_contact',
 );
 
 Future<void> _defaultPlayAlertBeep() async {
@@ -43,6 +54,20 @@ Future<void> _defaultStopAlertBeep() async {
 }
 
 Future<bool> _defaultLaunchEmergencyDialer(Uri uri) async {
+  // En Android, usar Intent.ACTION_DIAL nativo garantiza abrir la app de
+  // teléfono predeterminada con el número prellenado sin realizar la llamada.
+  try {
+    final bool? opened = await _emergencyContactChannel.invokeMethod<bool>(
+      'openDialer',
+      <String, dynamic>{'number': uri.path},
+    );
+    if (opened == true) return true;
+  } on MissingPluginException {
+    // Continuar con el respaldo multiplataforma (iOS/otros).
+  } catch (_) {
+    // Intentar respaldo con url_launcher.
+  }
+
   try {
     return await launchUrl(uri, mode: LaunchMode.externalApplication);
   } catch (_) {
@@ -55,6 +80,8 @@ Future<bool> _defaultLaunchEmergencyDialer(Uri uri) async {
 Future<bool?> showFallAlertDialog(
   BuildContext context, {
   TtsService? ttsService,
+  EmergencyContact? emergencyContact,
+  EmergencyContactService? emergencyContactService,
   Duration timeoutDuration = FallAlertDialog.defaultTimeoutDuration,
   Duration emergencyDialerDelay = FallAlertDialog.defaultEmergencyDialerDelay,
   Duration beepStartDelay = FallAlertDialog.defaultBeepStartDelay,
@@ -64,6 +91,7 @@ Future<bool?> showFallAlertDialog(
   VoidCallback? onEscalated,
   VoidCallback? onEmergencyDialerOpened,
   EmergencyDialerLauncher? emergencyDialerLauncher,
+  EmergencySmsSender? emergencySmsSender,
   AlertBeepPlayer? onBeep,
 }) {
   return showDialog<bool>(
@@ -72,6 +100,8 @@ Future<bool?> showFallAlertDialog(
     builder: (BuildContext dialogContext) {
       return FallAlertDialog(
         ttsService: ttsService,
+        emergencyContact: emergencyContact,
+        emergencyContactService: emergencyContactService,
         timeoutDuration: timeoutDuration,
         emergencyDialerDelay: emergencyDialerDelay,
         beepStartDelay: beepStartDelay,
@@ -81,6 +111,7 @@ Future<bool?> showFallAlertDialog(
         onEscalated: onEscalated,
         onEmergencyDialerOpened: onEmergencyDialerOpened,
         emergencyDialerLauncher: emergencyDialerLauncher,
+        emergencySmsSender: emergencySmsSender,
         onBeep: onBeep,
       );
     },
@@ -90,11 +121,14 @@ Future<bool?> showFallAlertDialog(
 /// Diálogo modal no descartable de verificación tras detectar una caída.
 ///
 /// - Pregunta `'¿Estás bien?'` con el botón `'Sí, estoy bien'`.
-/// - Inicia un [Timer] de 15 segundos (configurable para pruebas).
+/// - Inicia un [Timer] de 15 segundos con pitidos tras la locución inicial.
 /// - Si el usuario no responde en 15 segundos, muestra una alerta urgente,
 ///   pronuncia el aviso de emergencia y espera 10 segundos adicionales.
-/// - Si tras esos 10 segundos extra sigue sin responder, abre la app de teléfono
-///   predeterminada con el `911` listo en el marcador (sin marcar/llamar).
+/// - Si tras esos 10 segundos extra sigue sin responder:
+///   1. Envía automáticamente un SMS nativo en segundo plano al contacto de
+///      emergencia configurado (funciona incluso sin internet).
+///   2. Abre la app de teléfono predeterminada con el `911` listo en el
+///      marcador (sin marcar/llamar).
 class FallAlertDialog extends StatefulWidget {
   static const Duration defaultTimeoutDuration = Duration(seconds: 15);
   static const Duration defaultEmergencyDialerDelay = Duration(seconds: 10);
@@ -119,6 +153,8 @@ class FallAlertDialog extends StatefulWidget {
       '(sin iniciar la llamada automáticamente).';
 
   final TtsService? ttsService;
+  final EmergencyContact? emergencyContact;
+  final EmergencyContactService? emergencyContactService;
   final Duration timeoutDuration;
   final Duration emergencyDialerDelay;
   final Duration beepStartDelay;
@@ -128,11 +164,14 @@ class FallAlertDialog extends StatefulWidget {
   final VoidCallback? onEscalated;
   final VoidCallback? onEmergencyDialerOpened;
   final EmergencyDialerLauncher? emergencyDialerLauncher;
+  final EmergencySmsSender? emergencySmsSender;
   final AlertBeepPlayer? onBeep;
 
   const FallAlertDialog({
     super.key,
     this.ttsService,
+    this.emergencyContact,
+    this.emergencyContactService,
     this.timeoutDuration = defaultTimeoutDuration,
     this.emergencyDialerDelay = defaultEmergencyDialerDelay,
     this.beepStartDelay = defaultBeepStartDelay,
@@ -142,6 +181,7 @@ class FallAlertDialog extends StatefulWidget {
     this.onEscalated,
     this.onEmergencyDialerOpened,
     this.emergencyDialerLauncher,
+    this.emergencySmsSender,
     this.onBeep,
   });
 
@@ -161,6 +201,8 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
   late int _dialerRemainingSeconds;
   bool _isUrgent = false;
   bool _dialerOpened = false;
+  bool _smsSending = false;
+  EmergencySmsResult? _smsResult;
 
   @override
   void initState() {
@@ -256,7 +298,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
     _dialerTimer?.cancel();
     _dialerCountdownTimer?.cancel();
 
-    _dialerTimer = Timer(widget.emergencyDialerDelay, _openEmergencyDialer);
+    _dialerTimer = Timer(widget.emergencyDialerDelay, _executeEmergencyActions);
 
     if (_dialerRemainingSeconds > 0) {
       _dialerCountdownTimer = Timer.periodic(
@@ -279,21 +321,53 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
     }
   }
 
-  Future<void> _openEmergencyDialer() async {
+  Future<void> _executeEmergencyActions() async {
     if (!mounted || _dialerOpened) return;
 
     _dialerCountdownTimer?.cancel();
     _dialerCountdownTimer = null;
 
+    final EmergencyContact? contact = widget.emergencyContact;
+    final bool shouldSendSms = contact != null && contact.isValid;
+
     setState(() {
       _dialerOpened = true;
       _dialerRemainingSeconds = 0;
+      _smsSending = shouldSendSms;
     });
 
+    // 1. Primero enviar el SMS automático nativo al contacto SOS.
+    if (shouldSendSms) {
+      await _sendAutomaticSms(contact);
+    }
+
+    if (!mounted) return;
+
+    // 2. Inmediatamente después, abrir la app de teléfono predeterminada con el 911 (sin marcar).
     final EmergencyDialerLauncher launcher =
         widget.emergencyDialerLauncher ?? _defaultLaunchEmergencyDialer;
     await launcher(FallAlertDialog.emergencyDialerUri);
     widget.onEmergencyDialerOpened?.call();
+  }
+
+  Future<void> _sendAutomaticSms(EmergencyContact contact) async {
+    final EmergencySmsSender sender = widget.emergencySmsSender ??
+        (EmergencyContact c, String msg) {
+          final EmergencyContactService service =
+              widget.emergencyContactService ?? EmergencyContactService();
+          return service.sendAutomaticFallSms(c, message: msg);
+        };
+
+    final EmergencySmsResult result = await sender(
+      contact,
+      EmergencyContactService.defaultFallSmsMessage,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _smsSending = false;
+      _smsResult = result;
+    });
   }
 
   void _cancelAllTimers() {
@@ -337,6 +411,8 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
     final double dialerProgress = totalDialerSeconds > 0
         ? (_dialerRemainingSeconds / totalDialerSeconds).clamp(0.0, 1.0)
         : 0.0;
+    final EmergencyContact? contact = widget.emergencyContact;
+    final bool hasContact = contact != null && contact.isValid;
 
     return PopScope(
       canPop: false,
@@ -437,7 +513,9 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                     const SizedBox(height: 10),
                     if (!_dialerOpened) ...[
                       Text(
-                        'Abriendo teléfono con 911 en $_dialerRemainingSeconds s...',
+                        hasContact
+                            ? 'Enviando SMS a ${contact.displayLabel} y abriendo 911 en $_dialerRemainingSeconds s...'
+                            : 'Abriendo teléfono con 911 en $_dialerRemainingSeconds s...',
                         key: const Key('fall_alert_dialer_countdown'),
                         style: textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.bold,
@@ -471,6 +549,44 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                           ),
                         ],
                       ),
+                      if (_smsSending || _smsResult != null) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          key: const Key('fall_alert_sms_status_banner'),
+                          children: [
+                            if (_smsSending)
+                              const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            else
+                              Icon(
+                                _smsResult!.success
+                                    ? Icons.sms_outlined
+                                    : Icons.error_outline,
+                                size: 16,
+                                color: _smsResult!.success
+                                    ? Colors.green.shade800
+                                    : colorScheme.error,
+                              ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                _smsSending
+                                    ? 'Enviando SMS automático de emergencia...'
+                                    : _smsResult!.message,
+                                style: textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: colorScheme.onErrorContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ],
                 ),

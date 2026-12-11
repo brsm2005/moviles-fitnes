@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
+import 'package:fitness_tracker/core/services/emergency_contact_service.dart';
 import 'package:fitness_tracker/core/services/tts_service.dart';
 import 'package:fitness_tracker/features/steps/data/datasources/accelerometer_datasource.dart';
 import 'package:fitness_tracker/features/steps/data/repositories/sensor_repository_impl.dart';
@@ -664,6 +665,101 @@ void main() {
         // Avanzar 10 segundos más -> nunca debe abrir el teléfono.
         await tester.pump(const Duration(seconds: 10));
         expect(launchedUri, isNull);
+      },
+    );
+
+    testWidgets(
+      'envía SMS automático al contacto de emergencia y abre el marcador 911 tras 15s + 10s',
+      (WidgetTester tester) async {
+        final tts = _RecordingTtsService();
+        const contact = EmergencyContact(
+          name: 'Mamá',
+          phone: '+593 99 123 4567',
+        );
+        expect(contact.normalizedSmsPhone, '+593991234567');
+        expect(
+          const EmergencyContact(name: 'Papá', phone: '099-123-4567')
+              .normalizedSmsPhone,
+          '0991234567',
+        );
+
+        Uri? launchedUri;
+        EmergencyContact? notifiedContact;
+        String? sentMessage;
+        final List<String> executionOrder = <String>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (BuildContext context) {
+                return Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () {
+                        showFallAlertDialog(
+                          context,
+                          ttsService: tts,
+                          emergencyContact: contact,
+                          speakInitialAlert: true,
+                          emergencyDialerLauncher: (Uri uri) async {
+                            executionOrder.add('dialer');
+                            launchedUri = uri;
+                            return true;
+                          },
+                          emergencySmsSender:
+                              (EmergencyContact c, String message) async {
+                            executionOrder.add('sms');
+                            notifiedContact = c;
+                            sentMessage = message;
+                            return EmergencySmsResult(
+                              success: true,
+                              message:
+                                  'Se envió un SMS automático de alerta a ${c.displayLabel}.',
+                            );
+                          },
+                          onBeep: () async {},
+                        );
+                      },
+                      child: const Text('Simular caída SOS'),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Simular caída SOS'));
+        await tester.pump();
+
+        // Tras 15 s entra en cuenta regresiva de 10 s mencionando al contacto.
+        await tester.pump(const Duration(seconds: 15));
+        expect(notifiedContact, isNull);
+        expect(launchedUri, isNull);
+        expect(
+          find.textContaining('Enviando SMS a Mamá y abriendo 911'),
+          findsOneWidget,
+        );
+
+        // Tras los 10 s extra (25 s total): primero envía SMS automático y luego abre tel:911.
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pump();
+
+        expect(executionOrder, <String>['sms', 'dialer']);
+        expect(notifiedContact, contact);
+        expect(sentMessage, EmergencyContactService.defaultFallSmsMessage);
+        expect(launchedUri, Uri(scheme: 'tel', path: '911'));
+        expect(
+          find.byKey(const Key('fall_alert_sms_status_banner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('fall_alert_dialer_opened_banner')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Sí, estoy bien'));
+        await tester.pumpAndSettle();
       },
     );
 

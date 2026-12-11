@@ -1,13 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../core/di/injection_container.dart';
+import '../../../../core/services/emergency_contact_service.dart';
 import '../../../../core/services/tts_service.dart';
 import '../../domain/entities/step_data.dart';
 import '../bloc/activity_bloc.dart';
 import '../bloc/activity_event.dart';
 import '../bloc/activity_state.dart';
+import 'emergency_contact_dialog.dart';
 import 'fall_alert_dialog.dart';
 
 /// Widget de monitoreo de actividad física en tiempo real con detección de
@@ -17,11 +20,13 @@ import 'fall_alert_dialog.dart';
 /// un [FallAlertDialog] no descartable con temporizador de 15 segundos.
 class ActivityMonitorWidget extends StatefulWidget {
   final TtsService? ttsService;
+  final EmergencyContactService? emergencyContactService;
   final Duration fallAlertTimeout;
 
   const ActivityMonitorWidget({
     super.key,
     this.ttsService,
+    this.emergencyContactService,
     this.fallAlertTimeout = FallAlertDialog.defaultTimeoutDuration,
   });
 
@@ -31,6 +36,70 @@ class ActivityMonitorWidget extends StatefulWidget {
 
 class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
   bool _isFallDialogOpen = false;
+  EmergencyContact? _emergencyContact;
+
+  EmergencyContactService get _contactService =>
+      widget.emergencyContactService ??
+      (sl.isRegistered<EmergencyContactService>()
+          ? sl<EmergencyContactService>()
+          : EmergencyContactService());
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEmergencyContact();
+  }
+
+  Future<void> _loadEmergencyContact() async {
+    final EmergencyContact? saved = await _contactService.loadContact();
+    if (!mounted) return;
+    setState(() {
+      _emergencyContact = saved;
+    });
+  }
+
+  Future<void> _configureEmergencyContact(BuildContext context) async {
+    final EmergencyContactDialogResult? result =
+        await showEmergencyContactDialog(
+      context,
+      service: _contactService,
+      initialContact: _emergencyContact,
+    );
+    if (result == null) return;
+
+    if (result.removed) {
+      await _contactService.clearContact();
+      if (!mounted) return;
+      setState(() => _emergencyContact = null);
+    } else if (result.contact != null) {
+      await _contactService.saveContact(result.contact!);
+      final bool smsGranted = await _contactService.requestSmsPermission();
+      if (!mounted) return;
+      setState(() => _emergencyContact = result.contact);
+      final ScaffoldMessengerState? messenger =
+          ScaffoldMessenger.maybeOf(this.context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: Duration(seconds: smsGranted ? 4 : 7),
+            content: Text(
+              smsGranted
+                  ? 'Contacto SOS guardado (${result.contact!.displayLabel}). Envío automático por SMS listo.'
+                  : 'Contacto SOS guardado. En Ajustes → ⋮ → "Permitir ajustes restringidos", activa el permiso de SMS.',
+            ),
+            action: smsGranted
+                ? null
+                : SnackBarAction(
+                    label: 'Abrir ajustes',
+                    onPressed: () {
+                      openAppSettings();
+                    },
+                  ),
+          ),
+        );
+    }
+  }
 
   Future<void> _openFallDialog(BuildContext context) async {
     if (_isFallDialogOpen) return;
@@ -43,6 +112,8 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
     await showFallAlertDialog(
       context,
       ttsService: effectiveTtsService,
+      emergencyContact: _emergencyContact,
+      emergencyContactService: _contactService,
       timeoutDuration: widget.fallAlertTimeout,
       // ActivityBloc ya emite la alerta vocal inicial al entrar en fallAlertActive.
       speakInitialAlert: false,
@@ -272,6 +343,55 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                       ),
                     ],
                   ],
+                ),
+                const SizedBox(height: 10),
+                InkWell(
+                  key: const Key('configure_emergency_contact_row'),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _configureEmergencyContact(context),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: colorScheme.outlineVariant),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _emergencyContact != null
+                              ? Icons.contact_phone_rounded
+                              : Icons.person_add_alt_1_outlined,
+                          size: 18,
+                          color: _emergencyContact != null
+                              ? Colors.teal.shade700
+                              : colorScheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _emergencyContact != null
+                                ? 'Contacto SOS SMS: ${_emergencyContact!.displayLabel}'
+                                : 'Configurar contacto de emergencia (SMS)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.edit_outlined,
+                          size: 16,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 if (kDebugMode) ...[
                   const SizedBox(height: 6),
