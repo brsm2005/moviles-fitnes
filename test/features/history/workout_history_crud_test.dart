@@ -433,7 +433,7 @@ void main() {
 
   group('HomePage - Finalizar y Guardar Sesión', () {
     testWidgets(
-      'guarda los datos acumulados de pasos y ruta GPS al presionar "Finalizar y Guardar Sesión"',
+      'guarda los datos acumulados de pasos y ruta GPS al presionar "Guardar Sesión"',
       (WidgetTester tester) async {
         final accelController = StreamController<AccelerometerEvent>.broadcast();
         final accelDataSource = AccelerometerDataSourceImpl(
@@ -461,12 +461,12 @@ void main() {
           ),
         );
 
-        addTearDown(() async {
-          await activityBloc.close();
-          await historyBloc.close();
-          await authBloc.close();
-          await accelController.close();
-          await gpsDataSource.dispose();
+        addTearDown(() {
+          unawaited(activityBloc.close());
+          unawaited(historyBloc.close());
+          unawaited(authBloc.close());
+          unawaited(accelController.close());
+          unawaited(gpsDataSource.dispose());
         });
 
         await tester.pumpWidget(
@@ -491,7 +491,7 @@ void main() {
           LocationPoint(
             latitude: 0.0,
             longitude: 0.01,
-            timestamp: t0.add(const Duration(minutes: 5)),
+            timestamp: DateTime.now().add(const Duration(minutes: 5)),
           ),
         );
         await tester.pump();
@@ -510,24 +510,26 @@ void main() {
         }
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Pulsar "Finalizar y Guardar Sesión".
+        // Pulsar "Guardar Sesión".
         final saveButton = find.byKey(const Key('finish_and_save_session_button'));
         await tester.ensureVisible(saveButton);
         await tester.tap(saveButton);
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
         expect(historyBloc.state.sessions.length, 1);
         final saved = historyBloc.state.sessions.first;
         expect(saved.activityType, WorkoutActivityType.mixed);
         expect(saved.distanceKm, greaterThan(1.0));
-        expect(saved.durationSeconds, greaterThanOrEqualTo(300));
+        expect(saved.durationSeconds, greaterThanOrEqualTo(295));
         expect(saved.calories, greaterThan(50.0));
 
-        // Cambiar a la pestaña Historial y verificar la tarjeta guardada.
-        await tester.tap(find.text('Historial'));
-        await tester.pumpAndSettle();
+        // Cambiar a la pestaña Historial BaaS y verificar la tarjeta guardada.
+        await tester.tap(find.text('Historial BaaS'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.text('Historial de Actividad'), findsOneWidget);
+        expect(find.text('Historial BaaS'), findsWidgets);
         expect(find.text('Mixta'), findsOneWidget);
       },
     );

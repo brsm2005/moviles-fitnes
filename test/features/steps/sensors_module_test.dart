@@ -534,5 +534,62 @@ void main() {
         expect(find.byType(AlertDialog), findsNothing);
       },
     );
+
+    testWidgets(
+      'muestra el botón discreto "Simular Caída" en modo debug y activa el mismo flujo de alerta',
+      (WidgetTester tester) async {
+        final controller = StreamController<AccelerometerEvent>.broadcast();
+        final dataSource = AccelerometerDataSourceImpl(
+          accelerometerStreamFactory: () => controller.stream,
+        );
+        final tts = _RecordingTtsService();
+        final bloc = ActivityBloc(
+          sensorRepository: SensorRepositoryImpl(
+            accelerometerDataSource: dataSource,
+          ),
+          ttsService: tts,
+        );
+        addTearDown(() async {
+          await bloc.close();
+          await controller.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: BlocProvider<ActivityBloc>.value(
+              value: bloc,
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: ActivityMonitorWidget(ttsService: tts),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final simulateButton = find.byKey(const Key('simulate_fall_debug_button'));
+        expect(simulateButton, findsOneWidget);
+        expect(find.text('Simular Caída'), findsOneWidget);
+
+        await tester.tap(simulateButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(bloc.state.fallsDetected, 1);
+        expect(bloc.state.fallAlertActive, isTrue);
+        expect(
+          tts.spokenMessages,
+          contains('Se ha detectado una caída, ¿estás bien?'),
+        );
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text('¿Estás bien?'), findsOneWidget);
+
+        await tester.tap(find.text('Sí, estoy bien'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(bloc.state.fallAlertActive, isFalse);
+      },
+    );
   });
 }

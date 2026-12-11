@@ -35,6 +35,11 @@ class FallAlertEscalated extends ActivityEvent {
   const FallAlertEscalated();
 }
 
+/// Evento exclusivo de depuración para simular una caída desde la UI de pruebas.
+class SimulateFallRequested extends ActivityEvent {
+  const SimulateFallRequested();
+}
+
 /// Evento interno emitido cuando llega una lectura procesada del acelerómetro.
 class StepDataReceived extends ActivityEvent {
   final StepData stepData;

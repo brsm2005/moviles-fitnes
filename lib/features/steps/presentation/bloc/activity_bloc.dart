@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/services/tts_service.dart';
@@ -26,6 +27,7 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
     on<StepDataReceived>(_onStepDataReceived);
     on<FallAcknowledged>(_onFallAcknowledged);
     on<FallAlertEscalated>(_onFallAlertEscalated);
+    on<SimulateFallRequested>(_onSimulateFallRequested);
     on<SensorErrorOccurred>(_onSensorError);
   }
 
@@ -64,8 +66,9 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
     StopActivityMonitoring event,
     Emitter<ActivityState> emit,
   ) async {
-    await _sensorSubscription?.cancel();
+    final StreamSubscription<StepData>? subscription = _sensorSubscription;
     _sensorSubscription = null;
+    await subscription?.cancel();
     await _ttsService.stop();
 
     emit(state.copyWith(isMonitoring: false));
@@ -75,8 +78,9 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
     ResetActivitySession event,
     Emitter<ActivityState> emit,
   ) async {
-    await _sensorSubscription?.cancel();
+    final StreamSubscription<StepData>? subscription = _sensorSubscription;
     _sensorSubscription = null;
+    await subscription?.cancel();
     await _ttsService.stop();
     _sensorRepository.resetSensors();
     _ttsService.resetLastAnnouncedActivity(ActivityType.stationary);
@@ -153,6 +157,32 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
     emit(state.copyWith(fallAlertUrgent: true));
   }
 
+  /// Dispara el mismo flujo de alerta de caída que el acelerómetro real,
+  /// restringido únicamente al modo debug para facilitar pruebas.
+  Future<void> _onSimulateFallRequested(
+    SimulateFallRequested event,
+    Emitter<ActivityState> emit,
+  ) async {
+    if (!kDebugMode || state.fallAlertActive) return;
+
+    await _ttsService.initialize();
+
+    emit(
+      state.copyWith(
+        stepData: state.stepData.copyWith(
+          activityType: ActivityType.fall,
+          magnitude: 28.5,
+        ),
+        fallAlertActive: true,
+        fallAlertUrgent: false,
+        fallsDetected: state.fallsDetected + 1,
+        clearError: true,
+      ),
+    );
+
+    await _ttsService.announceFallAlert();
+  }
+
   Future<void> _onSensorError(
     SensorErrorOccurred event,
     Emitter<ActivityState> emit,
@@ -170,8 +200,9 @@ class ActivityBloc extends Bloc<ActivityEvent, ActivityState> {
 
   @override
   Future<void> close() async {
-    await _sensorSubscription?.cancel();
+    final StreamSubscription<StepData>? subscription = _sensorSubscription;
     _sensorSubscription = null;
+    await subscription?.cancel();
     await _ttsService.stop();
     return super.close();
   }

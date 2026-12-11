@@ -8,7 +8,10 @@ import 'package:fitness_tracker/features/auth/data/repositories/auth_repository_
 import 'package:fitness_tracker/features/auth/domain/usecases/authenticate_user.dart';
 import 'package:fitness_tracker/features/auth/presentation/bloc/auth_bloc.dart';
 import 'package:fitness_tracker/features/auth/presentation/pages/login_page.dart';
+import 'package:fitness_tracker/features/history/presentation/pages/history_page.dart';
 import 'package:fitness_tracker/features/home/presentation/pages/home_page.dart';
+import 'package:fitness_tracker/features/steps/presentation/widgets/step_counter_widget.dart';
+import 'package:fitness_tracker/features/tracking/presentation/widgets/route_map_widget.dart';
 import 'package:fitness_tracker/main.dart';
 
 class _FakeBiometricHostApi extends BiometricHostApi {
@@ -53,6 +56,7 @@ void main() {
       await tester.pumpWidget(FitnessTrackerApp(authBloc: authBloc));
       await tester.pumpAndSettle();
 
+      expect(find.byType(AuthWrapper), findsOneWidget);
       expect(find.byType(LoginPage), findsOneWidget);
       expect(find.text('Fitness Tracker'), findsOneWidget);
       expect(find.text('Autenticar con Huella'), findsOneWidget);
@@ -61,9 +65,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(HomePage), findsOneWidget);
-      expect(find.text('Actividad'), findsOneWidget);
-      expect(find.text('Historial'), findsOneWidget);
-      expect(find.text('Finalizar y Guardar Sesión'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(StepCounterWidget), findsOneWidget);
+      expect(find.byType(RouteMapWidget), findsOneWidget);
+      expect(find.text('Actividad en Vivo'), findsWidgets);
+      expect(find.text('Historial BaaS'), findsOneWidget);
+      expect(find.text('Guardar Sesión'), findsOneWidget);
+      expect(find.byKey(const Key('simulate_fall_debug_button')), findsOneWidget);
+
+      await tester.tap(find.text('Historial BaaS'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HistoryPage), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.logout));
       await tester.pumpAndSettle();

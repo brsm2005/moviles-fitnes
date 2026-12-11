@@ -14,7 +14,7 @@ import '../../../history/presentation/pages/history_page.dart';
 import '../../../steps/presentation/bloc/activity_bloc.dart';
 import '../../../steps/presentation/bloc/activity_event.dart';
 import '../../../steps/presentation/bloc/activity_state.dart';
-import '../../../steps/presentation/widgets/activity_monitor_widget.dart';
+import '../../../steps/presentation/widgets/step_counter_widget.dart';
 import '../../../tracking/data/datasources/gps_datasource.dart';
 import '../../../tracking/domain/entities/route.dart' as tracking;
 import '../../../tracking/presentation/widgets/route_map_widget.dart';
@@ -172,7 +172,7 @@ class _HomePageState extends State<HomePage> {
         child: Scaffold(
           appBar: AppBar(
             title: Text(
-              _currentIndex == 0 ? 'Fitness Tracker' : 'Historial de Actividad',
+              _currentIndex == 0 ? 'Actividad en Vivo' : 'Historial BaaS',
             ),
             actions: [
               if (_currentIndex == 1)
@@ -227,12 +227,12 @@ class _HomePageState extends State<HomePage> {
               NavigationDestination(
                 icon: Icon(Icons.directions_run_outlined),
                 selectedIcon: Icon(Icons.directions_run),
-                label: 'Actividad',
+                label: 'Actividad en Vivo',
               ),
               NavigationDestination(
                 icon: Icon(Icons.history_outlined),
                 selectedIcon: Icon(Icons.history),
-                label: 'Historial',
+                label: 'Historial BaaS',
               ),
             ],
           ),
@@ -267,7 +267,7 @@ class _WorkoutTabBody extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const ActivityMonitorWidget(),
+          const StepCounterWidget(),
           const SizedBox(height: 14),
           RouteMapWidget(
             key: ValueKey<int>(routeResetNonce),
@@ -358,7 +358,7 @@ class _WorkoutTabBody extends StatelessWidget {
                             label: Text(
                               isSaving
                                   ? 'Guardando sesión...'
-                                  : 'Finalizar y Guardar Sesión',
+                                  : 'Guardar Sesión',
                             ),
                           ),
                         ],

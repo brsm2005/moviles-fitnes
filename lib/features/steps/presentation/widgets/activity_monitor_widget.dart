@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/di/injection_container.dart';
 import '../../../../core/services/tts_service.dart';
 import '../../domain/entities/step_data.dart';
 import '../bloc/activity_bloc.dart';
@@ -35,10 +37,12 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
     _isFallDialogOpen = true;
 
     final ActivityBloc bloc = context.read<ActivityBloc>();
+    final TtsService? effectiveTtsService = widget.ttsService ??
+        (sl.isRegistered<TtsService>() ? sl<TtsService>() : null);
 
     await showFallAlertDialog(
       context,
-      ttsService: widget.ttsService,
+      ttsService: effectiveTtsService,
       timeoutDuration: widget.fallAlertTimeout,
       // ActivityBloc ya emite la alerta vocal inicial al entrar en fallAlertActive.
       speakInitialAlert: false,
@@ -269,6 +273,46 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                     ],
                   ],
                 ),
+                if (kDebugMode) ...[
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Tooltip(
+                      message:
+                          'Prueba en modo debug (la detección principal es por acelerómetro)',
+                      child: TextButton.icon(
+                        key: const Key('simulate_fall_debug_button'),
+                        onPressed: state.fallAlertActive
+                            ? null
+                            : () {
+                                context
+                                    .read<ActivityBloc>()
+                                    .add(const SimulateFallRequested());
+                              },
+                        style: TextButton.styleFrom(
+                          foregroundColor: colorScheme.onSurfaceVariant,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: Icon(
+                          Icons.warning_amber_rounded,
+                          size: 16,
+                          color: colorScheme.error.withValues(alpha: 0.75),
+                        ),
+                        label: Text(
+                          'Simular Caída',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
