@@ -763,6 +763,51 @@ void main() {
       },
     );
 
+    test(
+      'EmergencyContactService incluye el enlace de Google Maps con la ubicación actual en el SMS',
+      () async {
+        const MethodChannel emergencyChannel = MethodChannel(
+          'com.tuinstituto.fitness_tracker/emergency_contact',
+        );
+        Map<dynamic, dynamic>? sentArgs;
+
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(emergencyChannel, (MethodCall call) async {
+          if (call.method == 'sendSms') {
+            sentArgs = call.arguments as Map<dynamic, dynamic>;
+            return true;
+          }
+          return null;
+        });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(emergencyChannel, null);
+        });
+
+        final service = EmergencyContactService(
+          smsPermissionRequester: () async => true,
+          locationProvider: () async => (
+            latitude: -0.26779,
+            longitude: -78.5396,
+          ),
+        );
+
+        const contact = EmergencyContact(name: 'Mamá', phone: '+593 99 123 4567');
+        final result = await service.sendAutomaticFallSms(contact);
+
+        expect(result.success, isTrue);
+        expect(sentArgs?['phone'], '+593991234567');
+        expect(
+          sentArgs?['message'],
+          contains('https://maps.google.com/?q=-0.267790,-78.539600'),
+        );
+        expect(
+          sentArgs?['message'],
+          contains(EmergencyContactService.defaultFallSmsMessage),
+        );
+      },
+    );
+
     testWidgets(
       'muestra el botón discreto "Simular Caída" en modo debug y activa el mismo flujo de alerta',
       (WidgetTester tester) async {

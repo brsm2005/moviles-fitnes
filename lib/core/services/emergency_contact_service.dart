@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -67,13 +68,65 @@ class EmergencyContactService {
 
   final Future<SharedPreferences> Function() _prefsProvider;
   final Future<bool> Function() _smsPermissionRequester;
+  final Future<({double latitude, double longitude})?> Function()
+      _locationProvider;
 
   EmergencyContactService({
     Future<SharedPreferences> Function()? prefsProvider,
     Future<bool> Function()? smsPermissionRequester,
+    Future<({double latitude, double longitude})?> Function()? locationProvider,
   })  : _prefsProvider = prefsProvider ?? SharedPreferences.getInstance,
         _smsPermissionRequester =
-            smsPermissionRequester ?? _defaultRequestSmsPermission;
+            smsPermissionRequester ?? _defaultRequestSmsPermission,
+        _locationProvider = locationProvider ?? _defaultFetchCurrentLocation;
+
+  /// Construye el texto del SMS de caída añadiendo un enlace directo de Google
+  /// Maps cuando se dispone de coordenadas GPS.
+  static String buildFallSmsMessage({
+    String baseMessage = defaultFallSmsMessage,
+    double? latitude,
+    double? longitude,
+  }) {
+    if (latitude == null || longitude == null) {
+      return baseMessage;
+    }
+    final String lat = latitude.toStringAsFixed(6);
+    final String lon = longitude.toStringAsFixed(6);
+    return '$baseMessage Ubicación actual: https://maps.google.com/?q=$lat,$lon';
+  }
+
+  static Future<({double latitude, double longitude})?>
+      _defaultFetchCurrentLocation() async {
+    try {
+      final bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return null;
+
+      final LocationPermission permission = await Geolocator.checkPermission();
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        return null;
+      }
+
+      try {
+        final Position current = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 4),
+          ),
+        );
+        return (latitude: current.latitude, longitude: current.longitude);
+      } catch (_) {
+        // Si el GPS tarda demasiado en interiores, usar la última posición conocida.
+        final Position? lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null) {
+          return (latitude: lastKnown.latitude, longitude: lastKnown.longitude);
+        }
+        return null;
+      }
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<bool> _defaultRequestSmsPermission() async {
     try {
@@ -139,10 +192,12 @@ class EmergencyContactService {
   }
 
   /// Envía automáticamente un SMS en segundo plano al [contact] de emergencia
-  /// mediante el `SmsManager` nativo de Android (funciona incluso sin internet).
+  /// mediante el `SmsManager` nativo de Android (funciona incluso sin internet),
+  /// adjuntando la ubicación actual del usuario cuando el GPS está disponible.
   Future<EmergencySmsResult> sendAutomaticFallSms(
     EmergencyContact contact, {
     String message = defaultFallSmsMessage,
+    bool includeLocation = true,
   }) async {
     if (!contact.isValid) {
       return const EmergencySmsResult(
@@ -160,20 +215,36 @@ class EmergencyContactService {
       );
     }
 
+    ({double latitude, double longitude})? coordinates;
+    if (includeLocation) {
+      try {
+        coordinates = await _locationProvider();
+      } catch (_) {
+        coordinates = null;
+      }
+    }
+
+    final String fullMessage = buildFallSmsMessage(
+      baseMessage: message,
+      latitude: coordinates?.latitude,
+      longitude: coordinates?.longitude,
+    );
+
     try {
       final bool? sent = await _emergencyChannel.invokeMethod<bool>(
         'sendSms',
         <String, dynamic>{
           'phone': contact.normalizedSmsPhone,
-          'message': message,
+          'message': fullMessage,
         },
       );
 
       if (sent == true) {
         return EmergencySmsResult(
           success: true,
-          message:
-              'Se envió un SMS automático de alerta a ${contact.displayLabel}.',
+          message: coordinates != null
+              ? 'Se envió un SMS automático con tu ubicación a ${contact.displayLabel}.'
+              : 'Se envió un SMS automático de alerta a ${contact.displayLabel}.',
         );
       }
 
