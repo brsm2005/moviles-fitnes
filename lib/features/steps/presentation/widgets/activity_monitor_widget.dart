@@ -27,19 +27,24 @@ class ActivityMonitorWidget extends StatefulWidget {
   final TtsService? ttsService;
   final EmergencyContactService? emergencyContactService;
   final Duration fallAlertTimeout;
+  final VoidCallback? onManualStartSensors;
+  final VoidCallback? onManualStopSensors;
 
   const ActivityMonitorWidget({
     super.key,
     this.ttsService,
     this.emergencyContactService,
     this.fallAlertTimeout = FallAlertDialog.defaultTimeoutDuration,
+    this.onManualStartSensors,
+    this.onManualStopSensors,
   });
 
   @override
   State<ActivityMonitorWidget> createState() => _ActivityMonitorWidgetState();
 }
 
-class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
+class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget>
+    with WidgetsBindingObserver {
   bool _isFallDialogOpen = false;
   EmergencyContact? _emergencyContact;
 
@@ -52,7 +57,25 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadEmergencyContact();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed && mounted) {
+      final ActivityBloc bloc = context.read<ActivityBloc>();
+      if (bloc.state.fallAlertActive && !_isFallDialogOpen) {
+        _openFallDialog(context);
+      }
+    }
   }
 
   Future<void> _loadEmergencyContact() async {
@@ -119,11 +142,12 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
 
     await showFallAlertDialog(
       context,
+      activityBloc: bloc,
       ttsService: effectiveTtsService,
       emergencyContact: _emergencyContact,
       emergencyContactService: _contactService,
       timeoutDuration: widget.fallAlertTimeout,
-      // ActivityBloc ya emite la alerta vocal inicial al entrar en fallAlertActive.
+      // ActivityBloc gestiona los temporizadores, sonidos y alertas en primer y segundo plano.
       speakInitialAlert: false,
       onConfirmedOk: () {
         bloc.add(const FallAcknowledged());
@@ -142,10 +166,16 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
 
     return BlocConsumer<ActivityBloc, ActivityState>(
       listenWhen: (ActivityState previous, ActivityState current) =>
-          !previous.fallAlertActive && current.fallAlertActive,
+          previous.fallAlertActive != current.fallAlertActive,
       listener: (BuildContext context, ActivityState state) {
         if (state.fallAlertActive) {
           _openFallDialog(context);
+        } else if (_isFallDialogOpen) {
+          final NavigatorState navigator =
+              Navigator.of(context, rootNavigator: true);
+          if (navigator.canPop()) {
+            navigator.pop(true);
+          }
         }
       },
       builder: (BuildContext context, ActivityState state) {
@@ -413,8 +443,10 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                                 context.read<ActivityBloc>();
                             if (state.isMonitoring) {
                               bloc.add(const StopActivityMonitoring());
+                              widget.onManualStopSensors?.call();
                             } else {
                               bloc.add(const StartActivityMonitoring());
+                              widget.onManualStartSensors?.call();
                             }
                           },
                           style: FilledButton.styleFrom(

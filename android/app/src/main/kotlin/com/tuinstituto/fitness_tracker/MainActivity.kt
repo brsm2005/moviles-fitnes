@@ -4,8 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -29,11 +27,13 @@ class MainActivity : FlutterFragmentActivity(), BiometricHostApi {
             "com.tuinstituto.fitness_tracker/alert_tone"
         private const val EMERGENCY_CONTACT_CHANNEL =
             "com.tuinstituto.fitness_tracker/emergency_contact"
+        private const val BACKGROUND_MONITORING_CHANNEL =
+            "com.tuinstituto.fitness_tracker/background_monitoring"
     }
 
-    private var toneGenerator: ToneGenerator? = null
     private var alertToneChannel: MethodChannel? = null
     private var emergencyContactChannel: MethodChannel? = null
+    private var backgroundMonitoringChannel: MethodChannel? = null
     private var pendingContactResult: MethodChannel.Result? = null
     private lateinit var contactPickerLauncher: ActivityResultLauncher<Intent>
 
@@ -104,11 +104,17 @@ class MainActivity : FlutterFragmentActivity(), BiometricHostApi {
                 when (call.method) {
                     "playBeep" -> {
                         val durationMs = call.argument<Int>("durationMs") ?: 220
-                        playAlertBeep(durationMs)
-                        result.success(true)
+                        result.success(AlertAudioController.playBeep(this, durationMs))
                     }
                     "stopBeep" -> {
-                        stopAlertBeep()
+                        AlertAudioController.stopBeep()
+                        result.success(true)
+                    }
+                    "ensureMaxVolume" -> {
+                        result.success(AlertAudioController.ensureMaxAlertVolume(this))
+                    }
+                    "restoreVolume" -> {
+                        AlertAudioController.restoreAlertVolume(this)
                         result.success(true)
                     }
                     else -> result.notImplemented()
@@ -155,6 +161,119 @@ class MainActivity : FlutterFragmentActivity(), BiometricHostApi {
                     else -> result.notImplemented()
                 }
             }
+        }
+
+        backgroundMonitoringChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            BACKGROUND_MONITORING_CHANNEL
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startService", "updateService" -> {
+                        val title = call.argument<String>("title")?.trim().orEmpty()
+                        val body = call.argument<String>("body")?.trim().orEmpty()
+                        val includeLocation =
+                            call.argument<Boolean>("includeLocation") ?: false
+                        val action = if (call.method == "startService") {
+                            FitnessBackgroundService.ACTION_START
+                        } else {
+                            FitnessBackgroundService.ACTION_UPDATE
+                        }
+                        result.success(
+                            dispatchBackgroundService(
+                                action = action,
+                                title = title,
+                                body = body,
+                                includeLocation = includeLocation
+                            )
+                        )
+                    }
+                    "stopService" -> {
+                        result.success(stopBackgroundService())
+                    }
+                    "isServiceRunning" -> {
+                        result.success(FitnessBackgroundService.isRunning)
+                    }
+                    "showActivityAlertNotification" -> {
+                        val title = call.argument<String>("title")?.trim().orEmpty()
+                        val body = call.argument<String>("body")?.trim().orEmpty()
+                        result.success(
+                            FitnessBackgroundService.showActivityAlertNotification(
+                                context = this,
+                                title = title.ifBlank { "Cambio de actividad" },
+                                body = body
+                            )
+                        )
+                    }
+                    "showFallAlertNotification" -> {
+                        val title = call.argument<String>("title")?.trim().orEmpty()
+                        val body = call.argument<String>("body")?.trim().orEmpty()
+                        val urgent = call.argument<Boolean>("urgent") ?: false
+                        result.success(
+                            FitnessBackgroundService.showFallAlertNotification(
+                                context = this,
+                                title = title.ifBlank { "Posible caída detectada" },
+                                body = body,
+                                urgent = urgent
+                            )
+                        )
+                    }
+                    "cancelFallAlertNotification" -> {
+                        FitnessBackgroundService.cancelFallAlertNotification(this)
+                        result.success(true)
+                    }
+                    "consumePendingFallAcknowledge" -> {
+                        result.success(FallAlertActionReceiver.consumePendingAcknowledge())
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        FallAlertActionReceiver.setAcknowledgeListener {
+            runOnUiThread {
+                backgroundMonitoringChannel?.invokeMethod(
+                    "onFallAcknowledgedFromNotification",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun dispatchBackgroundService(
+        action: String,
+        title: String,
+        body: String,
+        includeLocation: Boolean
+    ): Boolean {
+        return try {
+            FitnessBackgroundService.ensureNotificationChannels(this)
+            val serviceIntent = Intent(this, FitnessBackgroundService::class.java).apply {
+                this.action = action
+                putExtra(FitnessBackgroundService.EXTRA_TITLE, title)
+                putExtra(FitnessBackgroundService.EXTRA_BODY, body)
+                putExtra(FitnessBackgroundService.EXTRA_INCLUDE_LOCATION, includeLocation)
+            }
+            ContextCompat.startForegroundService(this, serviceIntent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun stopBackgroundService(): Boolean {
+        return try {
+            val stopIntent = Intent(this, FitnessBackgroundService::class.java).apply {
+                action = FitnessBackgroundService.ACTION_STOP
+            }
+            if (FitnessBackgroundService.isRunning) {
+                startService(stopIntent)
+            } else {
+                stopService(stopIntent)
+            }
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -237,45 +356,17 @@ class MainActivity : FlutterFragmentActivity(), BiometricHostApi {
         alertToneChannel = null
         emergencyContactChannel?.setMethodCallHandler(null)
         emergencyContactChannel = null
+        backgroundMonitoringChannel?.setMethodCallHandler(null)
+        backgroundMonitoringChannel = null
+        FallAlertActionReceiver.setAcknowledgeListener(null)
         pendingContactResult = null
-        releaseToneGenerator()
+        AlertAudioController.release()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onDestroy() {
-        releaseToneGenerator()
+        AlertAudioController.release()
         super.onDestroy()
-    }
-
-    private fun playAlertBeep(durationMs: Int) {
-        try {
-            val generator = toneGenerator
-                ?: ToneGenerator(AudioManager.STREAM_MUSIC, 95).also {
-                    toneGenerator = it
-                }
-            generator.startTone(ToneGenerator.TONE_PROP_BEEP, durationMs)
-        } catch (_: Throwable) {
-            // Evitar interrumpir la alerta si el audio hardware no está disponible.
-        }
-    }
-
-    private fun stopAlertBeep() {
-        try {
-            toneGenerator?.stopTone()
-        } catch (_: Throwable) {
-            // Ignorar si ya fue liberado.
-        }
-    }
-
-    private fun releaseToneGenerator() {
-        try {
-            toneGenerator?.stopTone()
-            toneGenerator?.release()
-        } catch (_: Throwable) {
-            // Ignorar errores al liberar recursos de audio.
-        } finally {
-            toneGenerator = null
-        }
     }
 
     override fun canAuthenticate(): Boolean {

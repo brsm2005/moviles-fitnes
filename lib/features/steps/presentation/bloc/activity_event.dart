@@ -35,6 +35,31 @@ class FallAlertEscalated extends ActivityEvent {
   const FallAlertEscalated();
 }
 
+/// Actualiza la cuenta regresiva inicial de 15 segundos ante una caída.
+class FallCountdownTicked extends ActivityEvent {
+  final int remainingSeconds;
+
+  const FallCountdownTicked(this.remainingSeconds);
+
+  @override
+  List<Object?> get props => [remainingSeconds];
+}
+
+/// Actualiza la cuenta regresiva extra de 10 segundos antes de enviar SMS y abrir 911.
+class FallDialerCountdownTicked extends ActivityEvent {
+  final int remainingSeconds;
+
+  const FallDialerCountdownTicked(this.remainingSeconds);
+
+  @override
+  List<Object?> get props => [remainingSeconds];
+}
+
+/// Ejecuta las acciones de emergencia (SMS automático SOS + marcador 911) tras 15s + 10s.
+class FallEmergencyExecutionRequested extends ActivityEvent {
+  const FallEmergencyExecutionRequested();
+}
+
 /// Evento exclusivo de depuración para simular una caída desde la UI de pruebas.
 class SimulateFallRequested extends ActivityEvent {
   const SimulateFallRequested();

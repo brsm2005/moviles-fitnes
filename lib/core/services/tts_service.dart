@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
@@ -11,6 +13,9 @@ import '../../features/steps/domain/entities/step_data.dart';
 class TtsService {
   static const String defaultLanguage = 'es-ES';
   static const String fallbackLanguage = 'es-MX';
+  static const MethodChannel _alertToneChannel = MethodChannel(
+    'com.tuinstituto.fitness_tracker/alert_tone',
+  );
 
   static const String walkingMessage = 'Estás caminando';
   static const String runningMessage = 'Estás corriendo';
@@ -118,19 +123,53 @@ class TtsService {
     }
 
     _lastAnnouncedActivity = activity;
+    unawaited(ensureMaxAlertVolume());
     await speak(messageForActivity(activity), interrupt: true);
     return true;
   }
 
-  /// Pronuncia la alerta inicial inmediata al detectar una caída.
+  /// Pronuncia la alerta inicial inmediata al detectar una caída (100% volumen).
   Future<void> announceFallAlert() async {
+    unawaited(ensureMaxAlertVolume());
     await speak(fallDetectedMessage, interrupt: true);
   }
 
   /// Pronuncia la alerta secundaria urgente cuando transcurren 15 segundos sin
-  /// respuesta del usuario.
+  /// respuesta del usuario (100% volumen).
   Future<void> announceUrgentFallAlert() async {
+    unawaited(ensureMaxAlertVolume());
     await speak(urgentFallAlertMessage, interrupt: true);
+  }
+
+  /// Eleva al 100% el volumen del motor TTS y de los canales de audio de alerta
+  /// en Android (`STREAM_MUSIC` y `STREAM_ALARM`) para garantizar audibilidad.
+  Future<void> ensureMaxAlertVolume() async {
+    try {
+      await _alertToneChannel.invokeMethod<bool>('ensureMaxVolume');
+    } on MissingPluginException {
+      // Permitir pruebas sin canal nativo.
+    } on PlatformException {
+      // No interrumpir la alerta si el sistema restringe el volumen.
+    } catch (_) {
+      // Ignorar errores inesperados de audio.
+    }
+
+    if (_tts != null) {
+      await _safeCall(() => _tts!.setVolume(1.0));
+    }
+  }
+
+  /// Restaura el volumen del sistema tras confirmar una alerta de caída.
+  Future<void> restoreAlertVolume() async {
+    try {
+      await _alertToneChannel.invokeMethod<bool>('restoreVolume');
+    } on MissingPluginException {
+      // Ignorar en entornos sin canal nativo.
+    } on PlatformException {
+      // Ignorar.
+    } catch (_) {
+      // Ignorar.
+    }
   }
 
   /// Pronuncia un texto arbitrario, inicializando el motor si es necesario.

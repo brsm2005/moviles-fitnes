@@ -4,8 +4,11 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../core/di/injection_container.dart';
+import '../../../../core/services/background_monitoring_service.dart';
+import '../../../../core/services/tts_service.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/telemetry_widgets.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
@@ -15,6 +18,7 @@ import '../../../history/presentation/bloc/history_bloc.dart';
 import '../../../history/presentation/bloc/history_event.dart';
 import '../../../history/presentation/bloc/history_state.dart';
 import '../../../history/presentation/pages/history_page.dart';
+import '../../../steps/domain/entities/step_data.dart';
 import '../../../steps/presentation/bloc/activity_bloc.dart';
 import '../../../steps/presentation/bloc/activity_event.dart';
 import '../../../steps/presentation/bloc/activity_state.dart';
@@ -22,12 +26,14 @@ import '../../../steps/presentation/widgets/step_counter_widget.dart';
 import '../../../tracking/data/datasources/gps_datasource.dart';
 import '../../../tracking/domain/entities/route.dart' as tracking;
 import '../../../tracking/presentation/widgets/route_map_widget.dart';
+import '../widgets/background_mode_card.dart';
 
 /// Pantalla principal autenticada con pestañas de Actividad en vivo e Historial.
 class HomePage extends StatefulWidget {
   final ActivityBloc? activityBloc;
   final HistoryBloc? historyBloc;
   final GpsDataSource? gpsDataSource;
+  final BackgroundMonitoringService? backgroundMonitoringService;
   final int initialTabIndex;
   final bool autoStartSensors;
 
@@ -36,29 +42,49 @@ class HomePage extends StatefulWidget {
     this.activityBloc,
     this.historyBloc,
     this.gpsDataSource,
+    this.backgroundMonitoringService,
     this.initialTabIndex = 0,
-    this.autoStartSensors = true,
+    this.autoStartSensors = false,
   });
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  static const Duration _notificationUpdateThrottle = Duration(seconds: 1);
+
   late int _currentIndex;
   late final ActivityBloc _activityBloc;
   late final HistoryBloc _historyBloc;
   late final GpsDataSource _gpsDataSource;
+  late final BackgroundMonitoringService _backgroundService;
   late final bool _ownsActivityBloc;
   late final bool _ownsHistoryBloc;
+  late final bool _ownsBackgroundService;
 
   bool _hasSavedCurrentSession = false;
   WorkoutSession? _pendingRetrySession;
   String? _pendingSaveError;
 
+  BackgroundMonitoringMode _backgroundMode = BackgroundMonitoringMode.automatic;
+  bool _isAppInForeground = true;
+  bool _isRouteTracking = false;
+  tracking.Route _currentRoute = const tracking.Route();
+  DateTime? _routeStartedAt;
+  bool _isBackgroundServiceActive = false;
+  bool _sensorsPausedByBackground = false;
+  bool _sensorsStartedByRoute = false;
+  DateTime? _lastNotificationUpdateAt;
+  ActivityType? _lastPersistentActivity;
+  ActivityState _lastObservedActivityState = const ActivityState();
+  Timer? _notificationRefreshTimer;
+  StreamSubscription<void>? _fallAckSubscription;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _currentIndex = widget.initialTabIndex;
 
     if (widget.activityBloc != null) {
@@ -68,6 +94,7 @@ class _HomePageState extends State<HomePage> {
       _activityBloc = sl<ActivityBloc>();
       _ownsActivityBloc = true;
     }
+    _lastObservedActivityState = _activityBloc.state;
 
     if (widget.historyBloc != null) {
       _historyBloc = widget.historyBloc!;
@@ -79,16 +106,377 @@ class _HomePageState extends State<HomePage> {
 
     _gpsDataSource = widget.gpsDataSource ?? sl<GpsDataSource>();
 
-    // Activar sensores automáticamente al entrar a la app para que queden
-    // activos durante el uso (el usuario también puede detenerlos o iniciarlos
-    // manualmente en cualquier momento).
+    if (widget.backgroundMonitoringService != null) {
+      _backgroundService = widget.backgroundMonitoringService!;
+      _ownsBackgroundService = false;
+    } else if (sl.isRegistered<BackgroundMonitoringService>()) {
+      _backgroundService = sl<BackgroundMonitoringService>();
+      _ownsBackgroundService = false;
+    } else {
+      _backgroundService = BackgroundMonitoringService();
+      _ownsBackgroundService = true;
+    }
+
+    _fallAckSubscription =
+        _backgroundService.onFallAcknowledgedFromNotification.listen((_) {
+      if (!mounted) return;
+      if (_activityBloc.state.fallAlertActive) {
+        _activityBloc.add(const FallAcknowledged());
+      }
+    });
+
     if (widget.autoStartSensors && !_activityBloc.state.isMonitoring) {
       _activityBloc.add(const StartActivityMonitoring());
+    }
+
+    unawaited(_initializeBackgroundMonitoring());
+  }
+
+  Future<void> _initializeBackgroundMonitoring() async {
+    final BackgroundMonitoringMode savedMode =
+        await _backgroundService.loadMode();
+    final bool pendingAck =
+        await _backgroundService.consumePendingFallAcknowledge();
+    if (!mounted) return;
+
+    if (pendingAck && _activityBloc.state.fallAlertActive) {
+      _activityBloc.add(const FallAcknowledged());
+    }
+
+    if (savedMode == BackgroundMonitoringMode.alwaysOn) {
+      setState(() {
+        _backgroundMode = BackgroundMonitoringMode.alwaysOn;
+      });
+      if (!_activityBloc.state.isMonitoring) {
+        _activityBloc.add(const StartActivityMonitoring());
+      }
+      await _syncBackgroundService(forceStart: true);
+    } else if (_backgroundMode != savedMode) {
+      setState(() {
+        _backgroundMode = savedMode;
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+
+    if (state == AppLifecycleState.resumed) {
+      _isAppInForeground = true;
+      unawaited(_checkPendingFallAcknowledgeOnResume());
+
+      if (_backgroundMode == BackgroundMonitoringMode.automatic &&
+          !_isRouteTracking &&
+          _sensorsPausedByBackground) {
+        _sensorsPausedByBackground = false;
+        if (!_activityBloc.state.isMonitoring) {
+          _activityBloc.add(const StartActivityMonitoring());
+        }
+      }
+      return;
+    }
+
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _isAppInForeground = false;
+
+      if (_backgroundMode == BackgroundMonitoringMode.automatic &&
+          !_isRouteTracking) {
+        // Modo automático sin recorrido activo: los sensores solo funcionan
+        // dentro de la app, así que se pausan al pasar a segundo plano.
+        if (_activityBloc.state.isMonitoring) {
+          _sensorsPausedByBackground = true;
+          _activityBloc.add(const StopActivityMonitoring());
+        }
+        if (_isBackgroundServiceActive) {
+          unawaited(_stopBackgroundService());
+        }
+      } else if (_isRouteTracking ||
+          _backgroundMode == BackgroundMonitoringMode.alwaysOn) {
+        unawaited(_syncBackgroundService(forceStart: true));
+      }
+    }
+  }
+
+  Future<void> _checkPendingFallAcknowledgeOnResume() async {
+    final bool pendingAck =
+        await _backgroundService.consumePendingFallAcknowledge();
+    if (!mounted) return;
+    if (pendingAck && _activityBloc.state.fallAlertActive) {
+      _activityBloc.add(const FallAcknowledged());
+    }
+  }
+
+  Future<void> _handleBackgroundModeChanged(
+    BackgroundMonitoringMode newMode,
+  ) async {
+    if (newMode == _backgroundMode) return;
+
+    setState(() {
+      _backgroundMode = newMode;
+    });
+    await _backgroundService.saveMode(newMode);
+    if (!mounted) return;
+
+    if (newMode == BackgroundMonitoringMode.alwaysOn) {
+      _sensorsPausedByBackground = false;
+      _sensorsStartedByRoute = false;
+
+      final BackgroundPermissionsResult perms =
+          await _backgroundService.requestPermissions(forAlwaysOn: true);
+      if (!mounted) return;
+
+      if (!_activityBloc.state.isMonitoring) {
+        _activityBloc.add(const StartActivityMonitoring());
+      }
+      await _syncBackgroundService(forceStart: true);
+
+      if (!perms.notificationsGranted && mounted) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.evergreen,
+              duration: const Duration(seconds: 6),
+              content: const Text(
+                'Activa el permiso de notificaciones para recibir alertas en segundo plano.',
+              ),
+              action: SnackBarAction(
+                label: 'Ajustes',
+                textColor: AppColors.ivory,
+                onPressed: () {
+                  openAppSettings();
+                },
+              ),
+            ),
+          );
+      }
+    } else {
+      // Cambio a modo Automático.
+      if (_isRouteTracking) {
+        await _syncBackgroundService(forceStart: true);
+      } else {
+        await _stopBackgroundService();
+        if (_activityBloc.state.isMonitoring) {
+          _activityBloc.add(const StopActivityMonitoring());
+        }
+      }
+    }
+  }
+
+  Future<void> _activateRouteBackgroundService() async {
+    await _backgroundService.requestPermissions(forAlwaysOn: false);
+    if (!mounted || !_isRouteTracking) return;
+    await _syncBackgroundService(forceStart: true);
+    _startNotificationRefreshTimer();
+  }
+
+  void _startNotificationRefreshTimer() {
+    _notificationRefreshTimer?.cancel();
+    _notificationRefreshTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) {
+        if (!mounted || !_isBackgroundServiceActive || !_isRouteTracking) {
+          _notificationRefreshTimer?.cancel();
+          _notificationRefreshTimer = null;
+          return;
+        }
+        unawaited(_updatePersistentNotificationIfNeeded(force: true));
+      },
+    );
+  }
+
+  ({String title, String body}) _buildPersistentNotificationContent() {
+    final ActivityState activityState = _activityBloc.state;
+    final String activityLabel = activityState.lastConfirmedActivity.label;
+    final int steps = activityState.stepData.stepCount;
+
+    if (_isRouteTracking) {
+      final Duration elapsed = _routeStartedAt != null
+          ? DateTime.now().difference(_routeStartedAt!)
+          : _currentRoute.duration;
+      return (
+        title: 'Recorrido activo · Fitness Tracker',
+        body: '$activityLabel · $steps pasos · '
+            '${_currentRoute.distanceKm.toStringAsFixed(2)} km · '
+            '${RouteMapWidget.formatDuration(elapsed)}',
+      );
+    }
+
+    return (
+      title: 'Sensores activos · Siempre encendido',
+      body: '$activityLabel · $steps pasos',
+    );
+  }
+
+  Future<void> _syncBackgroundService({bool forceStart = false}) async {
+    final bool shouldRun =
+        _isRouteTracking || _backgroundMode == BackgroundMonitoringMode.alwaysOn;
+    if (!shouldRun) {
+      await _stopBackgroundService();
+      return;
+    }
+
+    final ({String title, String body}) content =
+        _buildPersistentNotificationContent();
+    final bool includeLocation = _isRouteTracking;
+
+    if (!_isBackgroundServiceActive || forceStart) {
+      await _backgroundService.startService(
+        title: content.title,
+        body: content.body,
+        includeLocation: includeLocation,
+      );
+      _lastNotificationUpdateAt = DateTime.now();
+      _lastPersistentActivity = _activityBloc.state.lastConfirmedActivity;
+      if (mounted && !_isBackgroundServiceActive) {
+        setState(() {
+          _isBackgroundServiceActive = true;
+        });
+      } else {
+        _isBackgroundServiceActive = true;
+      }
+    } else {
+      await _backgroundService.updateService(
+        title: content.title,
+        body: content.body,
+        includeLocation: includeLocation,
+      );
+      _lastNotificationUpdateAt = DateTime.now();
+      _lastPersistentActivity = _activityBloc.state.lastConfirmedActivity;
+    }
+  }
+
+  Future<void> _updatePersistentNotificationIfNeeded({
+    bool force = false,
+  }) async {
+    if (!_isBackgroundServiceActive) return;
+
+    final DateTime now = DateTime.now();
+    final ActivityType currentActivity =
+        _activityBloc.state.lastConfirmedActivity;
+    final bool activityChanged = _lastPersistentActivity != currentActivity;
+
+    if (!force &&
+        !activityChanged &&
+        _lastNotificationUpdateAt != null &&
+        now.difference(_lastNotificationUpdateAt!) <
+            _notificationUpdateThrottle) {
+      return;
+    }
+
+    final ({String title, String body}) content =
+        _buildPersistentNotificationContent();
+    _lastNotificationUpdateAt = now;
+    _lastPersistentActivity = currentActivity;
+    await _backgroundService.updateService(
+      title: content.title,
+      body: content.body,
+      includeLocation: _isRouteTracking,
+    );
+  }
+
+  Future<void> _stopBackgroundService() async {
+    _notificationRefreshTimer?.cancel();
+    _notificationRefreshTimer = null;
+    _lastNotificationUpdateAt = null;
+    _lastPersistentActivity = null;
+    final bool wasActive = _isBackgroundServiceActive;
+    _isBackgroundServiceActive = false;
+    if (mounted && wasActive) {
+      setState(() {});
+    }
+    await _backgroundService.stopService();
+  }
+
+  void _handleActivityStateChanged(
+    ActivityState previous,
+    ActivityState current,
+  ) {
+    // 1. Mantener actualizada la notificación persistente mientras el servicio está activo.
+    if (_isBackgroundServiceActive &&
+        (previous.stepData.stepCount != current.stepData.stepCount ||
+            previous.lastConfirmedActivity != current.lastConfirmedActivity)) {
+      unawaited(_updatePersistentNotificationIfNeeded());
+    }
+
+    // 2. Alertas de cambio de actividad como notificaciones de aplicación en segundo plano.
+    final bool backgroundAlertsEnabled =
+        _backgroundMode == BackgroundMonitoringMode.alwaysOn ||
+            _isRouteTracking;
+    if (!_isAppInForeground &&
+        backgroundAlertsEnabled &&
+        !current.fallAlertActive &&
+        previous.lastConfirmedActivity != current.lastConfirmedActivity) {
+      unawaited(
+        _backgroundService.showActivityAlertNotification(
+          title: 'Actividad: ${current.lastConfirmedActivity.label}',
+          body:
+              '${TtsService.messageForActivity(current.lastConfirmedActivity)} · '
+              '${current.stepData.stepCount} pasos',
+        ),
+      );
+    }
+
+    // 3. Alertas críticas de caída como notificaciones de alta prioridad.
+    final bool shouldNotifyFall = !_isAppInForeground ||
+        _backgroundMode == BackgroundMonitoringMode.alwaysOn ||
+        _isRouteTracking;
+
+    if (!previous.fallAlertActive && current.fallAlertActive) {
+      if (shouldNotifyFall) {
+        unawaited(
+          _backgroundService.showFallAlertNotification(
+            title: 'Posible caída detectada',
+            body:
+                '¿Estás bien? Responde en 15 segundos o confirma desde esta notificación.',
+            urgent: false,
+          ),
+        );
+      }
+    } else if (!previous.fallAlertUrgent &&
+        current.fallAlertUrgent &&
+        current.fallAlertActive) {
+      if (shouldNotifyFall) {
+        unawaited(
+          _backgroundService.showFallAlertNotification(
+            title: '¡ALERTA URGENTE! Sin respuesta',
+            body:
+                'No has respondido. Se enviará SMS SOS y se abrirá el 911 en 10 segundos.',
+            urgent: true,
+          ),
+        );
+      }
+    } else if (!previous.fallEmergencyTriggered &&
+        current.fallEmergencyTriggered &&
+        current.fallAlertActive) {
+      if (shouldNotifyFall) {
+        unawaited(
+          _backgroundService.showFallAlertNotification(
+            title: '🚨 Protocolo de emergencia activado',
+            body:
+                'Se activó el protocolo SOS (SMS de emergencia y marcador 911). Toca "Sí, estoy bien" si fue una falsa alarma.',
+            urgent: true,
+          ),
+        );
+      }
+    } else if (previous.fallAlertActive && !current.fallAlertActive) {
+      unawaited(_backgroundService.cancelFallAlertNotification());
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notificationRefreshTimer?.cancel();
+    _notificationRefreshTimer = null;
+    unawaited(_fallAckSubscription?.cancel());
+    unawaited(_backgroundService.cancelFallAlertNotification());
+    unawaited(_backgroundService.stopService());
+    if (_ownsBackgroundService) {
+      unawaited(_backgroundService.dispose());
+    }
     if (_ownsActivityBloc) {
       _activityBloc.close();
     }
@@ -148,16 +536,82 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _handleRouteStarted() {
+    final DateTime now = DateTime.now();
+    setState(() {
+      _isRouteTracking = true;
+      _routeStartedAt = now;
+      _currentRoute = tracking.Route(startTime: now);
+    });
+    _sensorsPausedByBackground = false;
+    _sensorsStartedByRoute = true;
+
     if (_hasSavedCurrentSession) {
       setState(() {
         _hasSavedCurrentSession = false;
       });
       _activityBloc.add(const ResetActivitySession());
       _activityBloc.add(const StartActivityMonitoring());
-      return;
-    }
-    if (!_activityBloc.state.isMonitoring) {
+    } else if (!_activityBloc.state.isMonitoring) {
       _activityBloc.add(const StartActivityMonitoring());
+    }
+
+    unawaited(_activateRouteBackgroundService());
+  }
+
+  void _handleRouteUpdated(tracking.Route route) {
+    _currentRoute = route;
+    if (_isBackgroundServiceActive) {
+      unawaited(_updatePersistentNotificationIfNeeded());
+    }
+  }
+
+  void _handleRouteTrackingStateChanged(bool isTracking) {
+    if (isTracking) return;
+    if (!_isRouteTracking) return;
+
+    setState(() {
+      _isRouteTracking = false;
+    });
+    _routeStartedAt = null;
+    _notificationRefreshTimer?.cancel();
+    _notificationRefreshTimer = null;
+
+    if (_backgroundMode == BackgroundMonitoringMode.alwaysOn) {
+      // En modo siempre encendido, al terminar el recorrido se detiene el GPS
+      // pero los sensores permanecen activos en segundo plano.
+      _sensorsStartedByRoute = false;
+      unawaited(_syncBackgroundService(forceStart: true));
+    } else {
+      // En modo automático, al terminar el recorrido se detiene el servicio
+      // en segundo plano y los sensores iniciados por el recorrido.
+      unawaited(_stopBackgroundService());
+      if (_sensorsStartedByRoute) {
+        _sensorsStartedByRoute = false;
+        if (_activityBloc.state.isMonitoring) {
+          _activityBloc.add(const StopActivityMonitoring());
+        }
+      }
+    }
+  }
+
+  void _handleManualStartSensors() {
+    _sensorsStartedByRoute = false;
+    _sensorsPausedByBackground = false;
+    if (_backgroundMode == BackgroundMonitoringMode.alwaysOn) {
+      unawaited(_syncBackgroundService(forceStart: true));
+    }
+  }
+
+  void _handleManualStopSensors() {
+    _sensorsStartedByRoute = false;
+    _sensorsPausedByBackground = false;
+    if (_backgroundMode == BackgroundMonitoringMode.alwaysOn &&
+        !_isRouteTracking) {
+      setState(() {
+        _backgroundMode = BackgroundMonitoringMode.automatic;
+      });
+      unawaited(_backgroundService.saveMode(BackgroundMonitoringMode.automatic));
+      unawaited(_stopBackgroundService());
     }
   }
 
@@ -168,66 +622,85 @@ class _HomePageState extends State<HomePage> {
         BlocProvider<ActivityBloc>.value(value: _activityBloc),
         BlocProvider<HistoryBloc>.value(value: _historyBloc),
       ],
-      child: BlocListener<HistoryBloc, HistoryState>(
-        listenWhen: (HistoryState previous, HistoryState current) =>
-            (previous.lastCreatedSession != current.lastCreatedSession &&
-                current.lastCreatedSession != null) ||
-            (previous.errorMessage != current.errorMessage &&
-                current.errorMessage != null &&
-                _currentIndex == 0),
-        listener: (BuildContext context, HistoryState state) {
-          final ScaffoldMessengerState messenger =
-              ScaffoldMessenger.of(context);
+      child: MultiBlocListener(
+        listeners: [
+          BlocListener<ActivityBloc, ActivityState>(
+            listenWhen: (ActivityState previous, ActivityState current) =>
+                previous.stepData.stepCount != current.stepData.stepCount ||
+                previous.lastConfirmedActivity !=
+                    current.lastConfirmedActivity ||
+                previous.fallAlertActive != current.fallAlertActive ||
+                previous.fallAlertUrgent != current.fallAlertUrgent ||
+                previous.fallEmergencyTriggered !=
+                    current.fallEmergencyTriggered,
+            listener: (BuildContext context, ActivityState current) {
+              final ActivityState previous = _lastObservedActivityState;
+              _lastObservedActivityState = current;
+              _handleActivityStateChanged(previous, current);
+            },
+          ),
+          BlocListener<HistoryBloc, HistoryState>(
+            listenWhen: (HistoryState previous, HistoryState current) =>
+                (previous.lastCreatedSession != current.lastCreatedSession &&
+                    current.lastCreatedSession != null) ||
+                (previous.errorMessage != current.errorMessage &&
+                    current.errorMessage != null &&
+                    _currentIndex == 0),
+            listener: (BuildContext context, HistoryState state) {
+              final ScaffoldMessengerState messenger =
+                  ScaffoldMessenger.of(context);
 
-          if (state.lastCreatedSession != null) {
-            setState(() {
-              _hasSavedCurrentSession = true;
-              _pendingRetrySession = null;
-              _pendingSaveError = null;
-            });
-            messenger
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: Text(
-                    state.successMessage ??
-                        'Sesión guardada automáticamente en el historial.',
-                  ),
-                  backgroundColor: AppColors.evergreen,
-                  action: _currentIndex == 0
-                      ? SnackBarAction(
-                          label: 'Ver historial',
-                          textColor: AppColors.ivory,
-                          onPressed: () {
-                            unawaited(HapticFeedback.selectionClick());
-                            setState(() => _currentIndex = 1);
-                            if (_historyBloc.state.status ==
-                                HistoryStatus.initial) {
-                              _historyBloc.add(const LoadWorkoutHistory());
-                            }
-                          },
-                        )
-                      : null,
-                ),
-              );
-            _historyBloc.add(const ClearHistoryFeedback());
-          } else if (state.errorMessage != null && _currentIndex == 0) {
-            if (_pendingRetrySession != null) {
-              setState(() {
-                _pendingSaveError = state.errorMessage;
-              });
-            }
-            messenger
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: Text(state.errorMessage!),
-                  backgroundColor: AppColors.flare,
-                ),
-              );
-            _historyBloc.add(const ClearHistoryFeedback());
-          }
-        },
+              if (state.lastCreatedSession != null) {
+                setState(() {
+                  _hasSavedCurrentSession = true;
+                  _pendingRetrySession = null;
+                  _pendingSaveError = null;
+                });
+                messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        state.successMessage ??
+                            'Sesión guardada automáticamente en el historial.',
+                      ),
+                      backgroundColor: AppColors.evergreen,
+                      action: _currentIndex == 0
+                          ? SnackBarAction(
+                              label: 'Ver historial',
+                              textColor: AppColors.ivory,
+                              onPressed: () {
+                                unawaited(HapticFeedback.selectionClick());
+                                setState(() => _currentIndex = 1);
+                                if (_historyBloc.state.status ==
+                                    HistoryStatus.initial) {
+                                  _historyBloc.add(const LoadWorkoutHistory());
+                                }
+                              },
+                            )
+                          : null,
+                    ),
+                  );
+                _historyBloc.add(const ClearHistoryFeedback());
+              } else if (state.errorMessage != null && _currentIndex == 0) {
+                if (_pendingRetrySession != null) {
+                  setState(() {
+                    _pendingSaveError = state.errorMessage;
+                  });
+                }
+                messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: Text(state.errorMessage!),
+                      backgroundColor: AppColors.flare,
+                    ),
+                  );
+                _historyBloc.add(const ClearHistoryFeedback());
+              }
+            },
+          ),
+        ],
         child: Scaffold(
           backgroundColor: AppColors.ivory,
           appBar: AppBar(
@@ -297,11 +770,19 @@ class _HomePageState extends State<HomePage> {
             children: [
               _WorkoutTabBody(
                 gpsDataSource: _gpsDataSource,
+                backgroundMode: _backgroundMode,
+                isBackgroundServiceActive: _isBackgroundServiceActive,
+                isRouteTracking: _isRouteTracking,
                 hasSavedCurrentSession: _hasSavedCurrentSession,
                 pendingRetrySession: _pendingRetrySession,
                 pendingSaveError: _pendingSaveError,
+                onBackgroundModeChanged: _handleBackgroundModeChanged,
+                onManualStartSensors: _handleManualStartSensors,
+                onManualStopSensors: _handleManualStopSensors,
                 onTrackingStarted: _handleRouteStarted,
                 onTrackingFinished: _saveFinishedRouteSession,
+                onRouteUpdated: _handleRouteUpdated,
+                onTrackingStateChanged: _handleRouteTrackingStateChanged,
                 onRetrySave: _retryPendingSessionSave,
               ),
               const HistoryPage(
@@ -366,20 +847,36 @@ class _HomePageState extends State<HomePage> {
 
 class _WorkoutTabBody extends StatelessWidget {
   final GpsDataSource gpsDataSource;
+  final BackgroundMonitoringMode backgroundMode;
+  final bool isBackgroundServiceActive;
+  final bool isRouteTracking;
   final bool hasSavedCurrentSession;
   final WorkoutSession? pendingRetrySession;
   final String? pendingSaveError;
+  final ValueChanged<BackgroundMonitoringMode> onBackgroundModeChanged;
+  final VoidCallback onManualStartSensors;
+  final VoidCallback onManualStopSensors;
   final VoidCallback onTrackingStarted;
   final ValueChanged<tracking.Route> onTrackingFinished;
+  final ValueChanged<tracking.Route> onRouteUpdated;
+  final ValueChanged<bool> onTrackingStateChanged;
   final VoidCallback onRetrySave;
 
   const _WorkoutTabBody({
     required this.gpsDataSource,
+    required this.backgroundMode,
+    required this.isBackgroundServiceActive,
+    required this.isRouteTracking,
     required this.hasSavedCurrentSession,
     required this.pendingRetrySession,
     required this.pendingSaveError,
+    required this.onBackgroundModeChanged,
+    required this.onManualStartSensors,
+    required this.onManualStopSensors,
     required this.onTrackingStarted,
     required this.onTrackingFinished,
+    required this.onRouteUpdated,
+    required this.onTrackingStateChanged,
     required this.onRetrySave,
   });
 
@@ -394,12 +891,24 @@ class _WorkoutTabBody extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const StepCounterWidget(),
+          BackgroundModeCard(
+            mode: backgroundMode,
+            isBackgroundServiceActive: isBackgroundServiceActive,
+            isRouteTracking: isRouteTracking,
+            onModeChanged: onBackgroundModeChanged,
+          ),
+          const SizedBox(height: 14),
+          StepCounterWidget(
+            onManualStartSensors: onManualStartSensors,
+            onManualStopSensors: onManualStopSensors,
+          ),
           const SizedBox(height: 14),
           RouteMapWidget(
             gpsDataSource: gpsDataSource,
             onTrackingStarted: onTrackingStarted,
             onTrackingFinished: onTrackingFinished,
+            onRouteUpdated: onRouteUpdated,
+            onTrackingStateChanged: onTrackingStateChanged,
           ),
           const SizedBox(height: 14),
           BlocBuilder<HistoryBloc, HistoryState>(
@@ -420,8 +929,7 @@ class _WorkoutTabBody extends StatelessWidget {
                 buttonIcon = Icons.cloud_upload_outlined;
               } else if (hasRetryPending) {
                 final WorkoutSession pending = pendingRetrySession!;
-                subtitle =
-                    '$pendingSaveError\n'
+                subtitle = '$pendingSaveError\n'
                     '${pending.activityType.label} · Pasos: ${pending.steps} · '
                     'Distancia: ${pending.distanceKm.toStringAsFixed(2)} km · '
                     'Calorías: ${pending.calories.toStringAsFixed(0)} kcal';

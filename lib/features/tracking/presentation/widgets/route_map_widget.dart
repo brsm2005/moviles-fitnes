@@ -349,6 +349,7 @@ class RouteMapWidget extends StatefulWidget {
   final ValueChanged<Route>? onRouteUpdated;
   final VoidCallback? onTrackingStarted;
   final ValueChanged<Route>? onTrackingFinished;
+  final ValueChanged<bool>? onTrackingStateChanged;
 
   const RouteMapWidget({
     super.key,
@@ -361,6 +362,7 @@ class RouteMapWidget extends StatefulWidget {
     this.onRouteUpdated,
     this.onTrackingStarted,
     this.onTrackingFinished,
+    this.onTrackingStateChanged,
   }) : showControls = showControls ?? (gpsDataSource != null);
 
   /// Formatea una [Duration] en formato `HH:MM:SS`.
@@ -458,6 +460,7 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
     if (dataSource == null || _internalTracking) return;
 
     widget.onTrackingStarted?.call();
+    widget.onTrackingStateChanged?.call(true);
 
     setState(() {
       _errorMessage = null;
@@ -593,6 +596,9 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
       }
     });
     widget.onRouteUpdated?.call(_internalRoute);
+    if (wasTracking) {
+      widget.onTrackingStateChanged?.call(false);
+    }
 
     if (wasTracking && errorMessage == null) {
       widget.onTrackingFinished?.call(_internalRoute);
@@ -600,6 +606,7 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
   }
 
   void _resetRoute() {
+    final bool wasTracking = _internalTracking;
     _positionSubscription?.cancel();
     _positionSubscription = null;
     _elapsedTimer?.cancel();
@@ -614,6 +621,9 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
       _internalRoute = const Route();
     });
     widget.onRouteUpdated?.call(_internalRoute);
+    if (wasTracking) {
+      widget.onTrackingStateChanged?.call(false);
+    }
   }
 
   String _formatError(Object error) {

@@ -10,11 +10,15 @@ import 'fall_alert_dialog.dart';
 class StepCounterWidget extends StatelessWidget {
   final TtsService? ttsService;
   final Duration fallAlertTimeout;
+  final VoidCallback? onManualStartSensors;
+  final VoidCallback? onManualStopSensors;
 
   const StepCounterWidget({
     super.key,
     this.ttsService,
     this.fallAlertTimeout = FallAlertDialog.defaultTimeoutDuration,
+    this.onManualStartSensors,
+    this.onManualStopSensors,
   });
 
   @override
@@ -22,6 +26,8 @@ class StepCounterWidget extends StatelessWidget {
     return ActivityMonitorWidget(
       ttsService: ttsService,
       fallAlertTimeout: fallAlertTimeout,
+      onManualStartSensors: onManualStartSensors,
+      onManualStopSensors: onManualStopSensors,
     );
   }
 }

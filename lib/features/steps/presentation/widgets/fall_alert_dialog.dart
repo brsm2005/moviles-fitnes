@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -8,6 +9,8 @@ import '../../../../core/services/emergency_contact_service.dart';
 import '../../../../core/services/tts_service.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/telemetry_widgets.dart';
+import '../bloc/activity_bloc.dart';
+import '../bloc/activity_state.dart';
 
 /// Función que abre el marcador telefónico predeterminado con el [uri] (`tel:911`)
 /// sin iniciar la llamada automáticamente.
@@ -81,6 +84,7 @@ Future<bool> _defaultLaunchEmergencyDialer(Uri uri) async {
 /// `PopScope(canPop: false)`) al detectarse una caída.
 Future<bool?> showFallAlertDialog(
   BuildContext context, {
+  ActivityBloc? activityBloc,
   TtsService? ttsService,
   EmergencyContact? emergencyContact,
   EmergencyContactService? emergencyContactService,
@@ -102,6 +106,7 @@ Future<bool?> showFallAlertDialog(
     barrierColor: AppColors.evergreenDeep.withValues(alpha: 0.72),
     builder: (BuildContext dialogContext) {
       return FallAlertDialog(
+        activityBloc: activityBloc,
         ttsService: ttsService,
         emergencyContact: emergencyContact,
         emergencyContactService: emergencyContactService,
@@ -155,6 +160,7 @@ class FallAlertDialog extends StatefulWidget {
       'Se abrió la app de teléfono con el 911 listo en el marcador '
       '(sin iniciar la llamada automáticamente).';
 
+  final ActivityBloc? activityBloc;
   final TtsService? ttsService;
   final EmergencyContact? emergencyContact;
   final EmergencyContactService? emergencyContactService;
@@ -172,6 +178,7 @@ class FallAlertDialog extends StatefulWidget {
 
   const FallAlertDialog({
     super.key,
+    this.activityBloc,
     this.ttsService,
     this.emergencyContact,
     this.emergencyContactService,
@@ -207,6 +214,8 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
   bool _smsSending = false;
   EmergencySmsResult? _smsResult;
 
+  bool get _isManagedByBloc => widget.activityBloc != null;
+
   @override
   void initState() {
     super.initState();
@@ -215,11 +224,12 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
 
     unawaited(HapticFeedback.heavyImpact());
 
-    if (widget.speakInitialAlert) {
-      unawaited(widget.ttsService?.announceFallAlert());
+    if (!_isManagedByBloc) {
+      if (widget.speakInitialAlert) {
+        unawaited(widget.ttsService?.announceFallAlert());
+      }
+      _startTimers();
     }
-
-    _startTimers();
   }
 
   void _startTimers() {
@@ -409,14 +419,56 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isManagedByBloc) {
+      return BlocBuilder<ActivityBloc, ActivityState>(
+        bloc: widget.activityBloc,
+        builder: (BuildContext context, ActivityState state) {
+          return _buildDialogContent(
+            context,
+            remainingSeconds: state.fallRemainingSeconds,
+            dialerRemainingSeconds: state.fallDialerRemainingSeconds,
+            isUrgent: state.fallAlertUrgent,
+            dialerOpened: state.fallEmergencyTriggered,
+            smsSending: state.fallSmsSending,
+            smsResult: state.fallSmsResult,
+            totalSeconds: widget.activityBloc!.fallTimeoutDuration.inSeconds,
+            totalDialerSeconds:
+                widget.activityBloc!.fallEmergencyDialerDelay.inSeconds,
+          );
+        },
+      );
+    }
+
+    return _buildDialogContent(
+      context,
+      remainingSeconds: _remainingSeconds,
+      dialerRemainingSeconds: _dialerRemainingSeconds,
+      isUrgent: _isUrgent,
+      dialerOpened: _dialerOpened,
+      smsSending: _smsSending,
+      smsResult: _smsResult,
+      totalSeconds: widget.timeoutDuration.inSeconds,
+      totalDialerSeconds: widget.emergencyDialerDelay.inSeconds,
+    );
+  }
+
+  Widget _buildDialogContent(
+    BuildContext context, {
+    required int remainingSeconds,
+    required int dialerRemainingSeconds,
+    required bool isUrgent,
+    required bool dialerOpened,
+    required bool smsSending,
+    required EmergencySmsResult? smsResult,
+    required int totalSeconds,
+    required int totalDialerSeconds,
+  }) {
     final TextTheme textTheme = Theme.of(context).textTheme;
-    final int totalSeconds = widget.timeoutDuration.inSeconds;
     final double progress = totalSeconds > 0
-        ? (_remainingSeconds / totalSeconds).clamp(0.0, 1.0)
+        ? (remainingSeconds / totalSeconds).clamp(0.0, 1.0)
         : 0.0;
-    final int totalDialerSeconds = widget.emergencyDialerDelay.inSeconds;
     final double dialerProgress = totalDialerSeconds > 0
-        ? (_dialerRemainingSeconds / totalDialerSeconds).clamp(0.0, 1.0)
+        ? (dialerRemainingSeconds / totalDialerSeconds).clamp(0.0, 1.0)
         : 0.0;
     final EmergencyContact? contact = widget.emergencyContact;
     final bool hasContact = contact != null && contact.isValid;
@@ -432,7 +484,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
           borderRadius: BorderRadius.circular(24),
           side: BorderSide(
             color: AppColors.flare,
-            width: _isUrgent ? 2.5 : 2.0,
+            width: isUrgent ? 2.5 : 2.0,
           ),
         ),
         iconPadding: const EdgeInsets.only(top: 22, bottom: 8),
@@ -457,7 +509,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                   color: AppColors.flare,
                 ),
                 child: Icon(
-                  _isUrgent
+                  isUrgent
                       ? Icons.emergency_rounded
                       : Icons.warning_amber_rounded,
                   size: 32,
@@ -475,7 +527,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
             fontSize: 24,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.4,
-            color: _isUrgent ? AppColors.flareDeep : AppColors.evergreen,
+            color: isUrgent ? AppColors.flareDeep : AppColors.evergreen,
           ),
         ),
         contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
@@ -493,7 +545,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                 ),
               ),
               const SizedBox(height: 16),
-              if (!_isUrgent) ...[
+              if (!isUrgent) ...[
                 Container(
                   key: const Key('fall_alert_countdown_banner'),
                   padding: const EdgeInsets.all(14),
@@ -509,7 +561,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        'Alerta urgente automática en $_remainingSeconds s',
+                        'Alerta urgente automática en $remainingSeconds s',
                         textAlign: TextAlign.center,
                         style: AppTheme.tabular(
                           textTheme.labelLarge?.copyWith(
@@ -585,11 +637,11 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      if (!_dialerOpened) ...[
+                      if (!dialerOpened) ...[
                         Text(
                           hasContact
-                              ? 'Enviando SMS a ${contact.displayLabel} y abriendo 911 en $_dialerRemainingSeconds s...'
-                              : 'Abriendo teléfono con 911 en $_dialerRemainingSeconds s...',
+                              ? 'Enviando SMS a ${contact.displayLabel} y abriendo 911 en $dialerRemainingSeconds s...'
+                              : 'Abriendo teléfono con 911 en $dialerRemainingSeconds s...',
                           key: const Key('fall_alert_dialer_countdown'),
                           style: AppTheme.tabular(
                             textTheme.labelMedium?.copyWith(
@@ -638,7 +690,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                             ],
                           ),
                         ),
-                        if (_smsSending || _smsResult != null) ...[
+                        if (smsSending || smsResult != null) ...[
                           const SizedBox(height: 8),
                           Container(
                             padding: const EdgeInsets.all(10),
@@ -646,7 +698,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                               color: AppColors.ivory,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: (_smsResult?.success ?? false)
+                                color: (smsResult?.success ?? false)
                                     ? AppColors.evergreenBorder
                                     : AppColors.flareBorder,
                               ),
@@ -655,7 +707,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                               key: const Key('fall_alert_sms_status_banner'),
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                if (_smsSending)
+                                if (smsSending)
                                   const Padding(
                                     padding: EdgeInsets.only(top: 1),
                                     child: SizedBox(
@@ -669,23 +721,23 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                                   )
                                 else
                                   Icon(
-                                    _smsResult!.success
+                                    smsResult!.success
                                         ? Icons.sms_outlined
                                         : Icons.error_outline,
                                     size: 17,
-                                    color: _smsResult!.success
+                                    color: smsResult.success
                                         ? AppColors.evergreen
                                         : AppColors.flare,
                                   ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    _smsSending
+                                    smsSending
                                         ? 'Enviando SMS automático de emergencia...'
-                                        : _smsResult!.message,
+                                        : smsResult!.message,
                                     style: textTheme.labelSmall?.copyWith(
                                       fontWeight: FontWeight.w700,
-                                      color: (_smsResult?.success ?? false)
+                                      color: (smsResult?.success ?? false)
                                           ? AppColors.evergreen
                                           : AppColors.flareDeep,
                                     ),
@@ -714,9 +766,9 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
                 onPressed: _confirmOk,
                 style: FilledButton.styleFrom(
                   backgroundColor:
-                      _isUrgent ? AppColors.flare : AppColors.evergreen,
+                      isUrgent ? AppColors.flare : AppColors.evergreen,
                   foregroundColor:
-                      _isUrgent ? AppColors.pureWhite : AppColors.ivory,
+                      isUrgent ? AppColors.pureWhite : AppColors.ivory,
                   minimumSize: const Size(double.infinity, 56),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),

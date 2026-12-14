@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 
+import '../../../../core/services/emergency_contact_service.dart';
 import '../../../history/domain/entities/workout_session.dart';
 import '../../domain/entities/step_data.dart';
 
@@ -10,6 +11,11 @@ class ActivityState extends Equatable {
   final ActivityType lastConfirmedActivity;
   final bool fallAlertActive;
   final bool fallAlertUrgent;
+  final int fallRemainingSeconds;
+  final int fallDialerRemainingSeconds;
+  final bool fallEmergencyTriggered;
+  final bool fallSmsSending;
+  final EmergencySmsResult? fallSmsResult;
   final int fallsDetected;
   final bool hasWalked;
   final bool hasRun;
@@ -26,6 +32,11 @@ class ActivityState extends Equatable {
     this.lastConfirmedActivity = ActivityType.stationary,
     this.fallAlertActive = false,
     this.fallAlertUrgent = false,
+    this.fallRemainingSeconds = 15,
+    this.fallDialerRemainingSeconds = 10,
+    this.fallEmergencyTriggered = false,
+    this.fallSmsSending = false,
+    this.fallSmsResult,
     this.fallsDetected = 0,
     this.hasWalked = false,
     this.hasRun = false,
@@ -48,6 +59,12 @@ class ActivityState extends Equatable {
     ActivityType? lastConfirmedActivity,
     bool? fallAlertActive,
     bool? fallAlertUrgent,
+    int? fallRemainingSeconds,
+    int? fallDialerRemainingSeconds,
+    bool? fallEmergencyTriggered,
+    bool? fallSmsSending,
+    EmergencySmsResult? fallSmsResult,
+    bool clearFallSmsResult = false,
     int? fallsDetected,
     bool? hasWalked,
     bool? hasRun,
@@ -63,6 +80,14 @@ class ActivityState extends Equatable {
           lastConfirmedActivity ?? this.lastConfirmedActivity,
       fallAlertActive: fallAlertActive ?? this.fallAlertActive,
       fallAlertUrgent: fallAlertUrgent ?? this.fallAlertUrgent,
+      fallRemainingSeconds: fallRemainingSeconds ?? this.fallRemainingSeconds,
+      fallDialerRemainingSeconds:
+          fallDialerRemainingSeconds ?? this.fallDialerRemainingSeconds,
+      fallEmergencyTriggered:
+          fallEmergencyTriggered ?? this.fallEmergencyTriggered,
+      fallSmsSending: fallSmsSending ?? this.fallSmsSending,
+      fallSmsResult:
+          clearFallSmsResult ? null : (fallSmsResult ?? this.fallSmsResult),
       fallsDetected: fallsDetected ?? this.fallsDetected,
       hasWalked: hasWalked ?? this.hasWalked,
       hasRun: hasRun ?? this.hasRun,
@@ -80,6 +105,11 @@ class ActivityState extends Equatable {
         lastConfirmedActivity,
         fallAlertActive,
         fallAlertUrgent,
+        fallRemainingSeconds,
+        fallDialerRemainingSeconds,
+        fallEmergencyTriggered,
+        fallSmsSending,
+        fallSmsResult,
         fallsDetected,
         hasWalked,
         hasRun,

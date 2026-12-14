@@ -15,6 +15,7 @@ import '../../features/steps/domain/repositories/sensor_repository.dart';
 import '../../features/steps/presentation/bloc/activity_bloc.dart';
 import '../../features/tracking/data/datasources/gps_datasource.dart';
 import '../platform/biometric_api.g.dart';
+import '../services/background_monitoring_service.dart';
 import '../services/emergency_contact_service.dart';
 import '../services/tts_service.dart';
 
@@ -63,6 +64,12 @@ Future<void> initDependencies() async {
     );
   }
 
+  if (!sl.isRegistered<BackgroundMonitoringService>()) {
+    sl.registerLazySingleton<BackgroundMonitoringService>(
+      () => BackgroundMonitoringService(),
+    );
+  }
+
   // Feature: Steps / Sensors (Acelerómetro con sensors_plus + caídas)
   if (!sl.isRegistered<AccelerometerDataSource>()) {
     sl.registerLazySingleton<AccelerometerDataSource>(
@@ -81,6 +88,7 @@ Future<void> initDependencies() async {
       () => ActivityBloc(
         sensorRepository: sl(),
         ttsService: sl(),
+        emergencyContactService: sl(),
       ),
     );
   }
