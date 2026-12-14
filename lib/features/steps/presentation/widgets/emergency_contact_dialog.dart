@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/services/emergency_contact_service.dart';
+import '../../../../core/theme/app_theme.dart';
 
 /// Resultado del diálogo de configuración de contacto de emergencia.
 class EmergencyContactDialogResult {
@@ -22,6 +26,7 @@ Future<EmergencyContactDialogResult?> showEmergencyContactDialog(
 }) {
   return showDialog<EmergencyContactDialogResult>(
     context: context,
+    barrierColor: AppColors.evergreenDeep.withValues(alpha: 0.55),
     builder: (BuildContext dialogContext) {
       return _EmergencyContactDialog(
         service: service,
@@ -71,6 +76,7 @@ class _EmergencyContactDialogState extends State<_EmergencyContactDialog> {
 
   Future<void> _pickFromDevice() async {
     if (_isPickingContact) return;
+    unawaited(HapticFeedback.selectionClick());
     setState(() {
       _isPickingContact = true;
       _validationError = null;
@@ -98,6 +104,7 @@ class _EmergencyContactDialogState extends State<_EmergencyContactDialog> {
     );
 
     if (!candidate.isValid) {
+      unawaited(HapticFeedback.mediumImpact());
       setState(() {
         _validationError =
             'Ingresa un número de teléfono válido (ej. 0991234567 o +593991234567).';
@@ -105,6 +112,7 @@ class _EmergencyContactDialogState extends State<_EmergencyContactDialog> {
       return;
     }
 
+    unawaited(HapticFeedback.mediumImpact());
     Navigator.of(context).pop(
       EmergencyContactDialogResult(contact: candidate),
     );
@@ -112,16 +120,42 @@ class _EmergencyContactDialogState extends State<_EmergencyContactDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      backgroundColor: AppColors.ivory,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: AppColors.outline),
+      ),
       title: Row(
         children: [
-          Icon(Icons.contact_phone_outlined, color: colorScheme.primary),
-          const SizedBox(width: 8),
-          const Expanded(child: Text('Contacto de Emergencia')),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: AppColors.evergreenTint,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: AppColors.evergreenBorder),
+            ),
+            child: const Icon(
+              Icons.contact_phone_outlined,
+              color: AppColors.evergreen,
+              size: 19,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Contacto de Emergencia',
+              style: textTheme.titleLarge?.copyWith(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: AppColors.evergreen,
+              ),
+            ),
+          ),
         ],
       ),
       content: SingleChildScrollView(
@@ -129,23 +163,44 @@ class _EmergencyContactDialogState extends State<_EmergencyContactDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Si detectamos una caída y no respondes, enviaremos un SMS automático a este contacto (incluso sin internet) y abriremos el 911 en tu teléfono.',
-              style: textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.outline),
+              ),
+              child: Text(
+                'Si detectamos una caída y no respondes, enviaremos un SMS automático a este contacto (incluso sin internet) y abriremos el 911 en tu teléfono.',
+                style: textTheme.bodySmall?.copyWith(
+                  color: AppColors.evergreenMuted,
+                  height: 1.4,
+                ),
               ),
             ),
             const SizedBox(height: 14),
             OutlinedButton.icon(
               key: const Key('pick_emergency_contact_button'),
               onPressed: _isPickingContact ? null : _pickFromDevice,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.evergreen,
+                backgroundColor: AppColors.pureWhite,
+                side: const BorderSide(color: AppColors.evergreenBorder),
+                minimumSize: const Size.fromHeight(46),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
               icon: _isPickingContact
                   ? const SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.evergreen,
+                      ),
                     )
-                  : const Icon(Icons.contacts_outlined),
+                  : const Icon(Icons.contacts_outlined, size: 19),
               label: const Text('Elegir de mis contactos'),
             ),
             const SizedBox(height: 14),
@@ -171,10 +226,21 @@ class _EmergencyContactDialogState extends State<_EmergencyContactDialog> {
               ),
             ),
             if (_validationError != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _validationError!,
-                style: textTheme.bodySmall?.copyWith(color: colorScheme.error),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.flareTint,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.flareBorder),
+                ),
+                child: Text(
+                  _validationError!,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: AppColors.flareDeep,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ],
           ],
@@ -185,20 +251,26 @@ class _EmergencyContactDialogState extends State<_EmergencyContactDialog> {
           TextButton(
             key: const Key('remove_emergency_contact_button'),
             onPressed: () {
+              unawaited(HapticFeedback.mediumImpact());
               Navigator.of(context).pop(
                 const EmergencyContactDialogResult(removed: true),
               );
             },
-            style: TextButton.styleFrom(foregroundColor: colorScheme.error),
+            style: TextButton.styleFrom(foregroundColor: AppColors.flare),
             child: const Text('Eliminar'),
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(foregroundColor: AppColors.evergreenMuted),
           child: const Text('Cancelar'),
         ),
         FilledButton(
           key: const Key('save_emergency_contact_button'),
           onPressed: _submit,
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.evergreen,
+            foregroundColor: AppColors.ivory,
+          ),
           child: const Text('Guardar'),
         ),
       ],

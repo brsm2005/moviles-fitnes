@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Route;
 
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/telemetry_widgets.dart';
 import '../../data/datasources/gps_datasource.dart';
 import '../../domain/entities/location_point.dart';
 
@@ -28,12 +31,12 @@ class RoutePainter extends CustomPainter {
 
   const RoutePainter({
     required this.points,
-    this.routeColor = const Color(0xFF00897B),
+    this.routeColor = AppColors.evergreen,
     this.startPointColor = Colors.green,
-    this.currentPointColor = const Color(0xFF1976D2),
+    this.currentPointColor = AppColors.evergreenMid,
     this.endPointColor = Colors.red,
-    this.gridColor = const Color(0x1F000000),
-    this.strokeWidth = 4.0,
+    this.gridColor = const Color(0x1F003D05),
+    this.strokeWidth = 4.5,
     this.padding = 28.0,
     this.showGrid = true,
     this.isRouteFinished = true,
@@ -621,20 +624,28 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
+    final AppTelemetryTheme? telemetry =
+        Theme.of(context).extension<AppTelemetryTheme>();
     final Route route = _effectiveRoute;
     final Duration duration = _effectiveDuration;
     final double averageSpeed = _effectiveAverageSpeed;
     final bool isRouteFinished =
         !_effectiveIsTracking && route.points.isNotEmpty && route.endTime != null;
 
+    final Color routeStrokeColor = telemetry?.evergreen ?? AppColors.evergreen;
+    final Color startDotColor = telemetry?.evergreen ?? Colors.green;
+    final Color currentDotColor =
+        telemetry?.evergreenMid ?? AppColors.evergreenMid;
+    final Color endDotColor = telemetry?.flare ?? Colors.red;
+
     return Card(
       elevation: 0,
-      color: colorScheme.surfaceContainerLow,
+      margin: EdgeInsets.zero,
+      color: AppColors.surfaceElevated,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colorScheme.outlineVariant),
+        side: const BorderSide(color: AppColors.outline),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -645,68 +656,96 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
             // Encabezado con estado en vivo o finalizado.
             Row(
               children: [
-                Icon(Icons.route, color: colorScheme.primary, size: 22),
-                const SizedBox(width: 8),
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: AppColors.evergreenTint,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: AppColors.evergreenBorder),
+                  ),
+                  child: const Icon(
+                    Icons.route,
+                    color: AppColors.evergreen,
+                    size: 19,
+                  ),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     'Mapa de Ruta',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.evergreen,
                     ),
                   ),
                 ),
-                if (_effectiveIsTracking)
+                if (_effectiveIsTracking) ...[
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
-                      vertical: 4,
+                      vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.green.withValues(alpha: 0.14),
+                      color: AppColors.evergreenTint,
                       borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppColors.evergreenBorder),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.circle, size: 8, color: Colors.green),
-                        SizedBox(width: 6),
+                        LivePulseDot(
+                          color: AppColors.evergreen,
+                          size: 7.5,
+                        ),
+                        SizedBox(width: 5),
                         Text(
                           'En vivo',
                           style: TextStyle(
-                            color: Colors.green,
+                            color: AppColors.evergreen,
                             fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ],
                     ),
-                  )
-                else if (isRouteFinished)
+                  ),
+                ] else if (isRouteFinished) ...[
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
-                      vertical: 4,
+                      vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.12),
+                      color: AppColors.flareTint,
                       borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppColors.flareBorder),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.flag_rounded, size: 12, color: Colors.red),
+                        Icon(
+                          Icons.flag_rounded,
+                          size: 13,
+                          color: AppColors.flare,
+                        ),
                         SizedBox(width: 4),
                         Text(
                           'Finalizado',
                           style: TextStyle(
-                            color: Colors.red,
+                            color: AppColors.flareDeep,
                             fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ],
                     ),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: 12),
@@ -717,9 +756,9 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
               child: Container(
                 height: widget.mapHeight,
                 decoration: BoxDecoration(
-                  color: colorScheme.surface,
+                  color: AppColors.ivory,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: colorScheme.outlineVariant),
+                  border: Border.all(color: AppColors.outline, width: 1.1),
                 ),
                 child: LayoutBuilder(
                   builder: (BuildContext context, BoxConstraints constraints) {
@@ -752,8 +791,11 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                           key: const Key('route_map_custom_paint'),
                           painter: RoutePainter(
                             points: route.points,
-                            routeColor: colorScheme.primary,
-                            gridColor: colorScheme.outlineVariant.withValues(
+                            routeColor: routeStrokeColor,
+                            startPointColor: startDotColor,
+                            currentPointColor: currentDotColor,
+                            endPointColor: endDotColor,
+                            gridColor: AppColors.outline.withValues(
                               alpha: 0.45,
                             ),
                             showGrid: !hasPoints,
@@ -769,30 +811,45 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
 
                         if (!hasPoints)
                           Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.gps_fixed,
-                                  size: 36,
-                                  color: colorScheme.onSurfaceVariant
-                                      .withValues(alpha: 0.6),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  _effectiveIsTracking
-                                      ? 'Esperando señal GPS...'
-                                      : 'Inicia el recorrido para marcar tu punto de Inicio',
-                                  textAlign: TextAlign.center,
-                                  style: textTheme.bodyMedium?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 52,
+                                    height: 52,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.evergreenTint,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: AppColors.evergreenBorder,
+                                      ),
+                                    ),
+                                    child: const Icon(
+                                      Icons.gps_fixed,
+                                      size: 26,
+                                      color: AppColors.evergreen,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    _effectiveIsTracking
+                                        ? 'Esperando señal GPS...'
+                                        : 'Inicia el recorrido para marcar tu punto de Inicio',
+                                    textAlign: TextAlign.center,
+                                    style: textTheme.bodyMedium?.copyWith(
+                                      color: AppColors.evergreenMuted,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
 
-                        // Leyenda de Inicio (verde), Actual (azul en vivo) y Fin (rojo al finalizar).
+                        // Leyenda de Inicio, Actual (en vivo) y Fin.
                         Positioned(
                           left: 10,
                           bottom: 10,
@@ -802,28 +859,35 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                               vertical: 6,
                             ),
                             decoration: BoxDecoration(
-                              color: colorScheme.surface.withValues(alpha: 0.92),
+                              color: AppColors.ivory.withValues(alpha: 0.94),
                               borderRadius: BorderRadius.circular(999),
-                              border:
-                                  Border.all(color: colorScheme.outlineVariant),
+                              border: Border.all(color: AppColors.outline),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: AppColors.evergreenDeep
+                                      .withValues(alpha: 0.08),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const _LegendDot(
-                                  color: Colors.green,
+                                _LegendDot(
+                                  color: startDotColor,
                                   label: 'Inicio',
                                 ),
                                 if (_effectiveIsTracking) ...[
                                   const SizedBox(width: 10),
-                                  const _LegendDot(
-                                    color: Color(0xFF1976D2),
+                                  _LegendDot(
+                                    color: currentDotColor,
                                     label: 'Actual',
                                   ),
                                 ],
                                 const SizedBox(width: 10),
-                                const _LegendDot(
-                                  color: Colors.red,
+                                _LegendDot(
+                                  color: endDotColor,
                                   label: 'Fin',
                                 ),
                               ],
@@ -838,19 +902,23 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                             bottom: 10,
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
+                                horizontal: 7,
                                 vertical: 3,
                               ),
                               decoration: BoxDecoration(
-                                color:
-                                    colorScheme.surface.withValues(alpha: 0.85),
-                                borderRadius: BorderRadius.circular(6),
+                                color: AppColors.ivory.withValues(alpha: 0.90),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: AppColors.outline.withValues(
+                                    alpha: 0.7,
+                                  ),
+                                ),
                               ),
                               child: Text(
                                 '© OpenStreetMap',
                                 style: textTheme.labelSmall?.copyWith(
                                   fontSize: 10,
-                                  color: colorScheme.onSurfaceVariant,
+                                  color: AppColors.evergreenMuted,
                                 ),
                               ),
                             ),
@@ -864,22 +932,28 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Container(
-                                width: 28,
-                                height: 28,
+                                width: 30,
+                                height: 30,
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
-                                  color: colorScheme.surface
-                                      .withValues(alpha: 0.92),
+                                  color:
+                                      AppColors.ivory.withValues(alpha: 0.94),
                                   shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: colorScheme.outlineVariant,
-                                  ),
+                                  border: Border.all(color: AppColors.outline),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: AppColors.evergreenDeep
+                                          .withValues(alpha: 0.08),
+                                      blurRadius: 6,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
                                 ),
                                 child: Text(
                                   'N',
                                   style: textTheme.labelSmall?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                    color: colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.evergreen,
                                   ),
                                 ),
                               ),
@@ -889,7 +963,12 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                                   icon: Icons.add,
                                   tooltip: 'Acercar mapa',
                                   onPressed: effectiveZoom < 18
-                                      ? () => setState(() => _zoomDelta += 1)
+                                      ? () {
+                                          unawaited(
+                                            HapticFeedback.selectionClick(),
+                                          );
+                                          setState(() => _zoomDelta += 1);
+                                        }
                                       : null,
                                 ),
                                 const SizedBox(height: 4),
@@ -897,7 +976,12 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
                                   icon: Icons.remove,
                                   tooltip: 'Alejar mapa',
                                   onPressed: effectiveZoom > 3
-                                      ? () => setState(() => _zoomDelta -= 1)
+                                      ? () {
+                                          unawaited(
+                                            HapticFeedback.selectionClick(),
+                                          );
+                                          setState(() => _zoomDelta -= 1);
+                                        }
                                       : null,
                                 ),
                               ],
@@ -916,21 +1000,24 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(12),
+                  color: AppColors.flareTint,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.flareBorder),
                 ),
                 child: Row(
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.location_off_outlined,
-                      color: colorScheme.onErrorContainer,
+                      color: AppColors.flare,
+                      size: 19,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         _errorMessage!,
                         style: textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onErrorContainer,
+                          color: AppColors.flareDeep,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
@@ -939,7 +1026,7 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
               ),
             ],
 
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
             // Cuadrícula 2x2 de métricas: Distancia, Tiempo, Velocidad promedio, Calorías.
             Row(
@@ -987,28 +1074,70 @@ class _RouteMapWidgetState extends State<RouteMapWidget> {
               Row(
                 children: [
                   Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _internalTracking
-                          ? () => _stopTracking()
-                          : _startTracking,
-                      icon: Icon(
-                        _internalTracking
-                            ? Icons.flag_outlined
-                            : Icons.play_arrow_rounded,
-                      ),
-                      label: Text(
-                        _internalTracking
-                            ? 'Finalizar recorrido'
-                            : 'Iniciar recorrido',
+                    child: TactilePressScale(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          unawaited(HapticFeedback.mediumImpact());
+                          if (_internalTracking) {
+                            _stopTracking();
+                          } else {
+                            _startTracking();
+                          }
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _internalTracking
+                              ? AppColors.flare
+                              : AppColors.evergreen,
+                          foregroundColor: _internalTracking
+                              ? AppColors.pureWhite
+                              : AppColors.ivory,
+                          minimumSize: const Size.fromHeight(48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: Icon(
+                          _internalTracking
+                              ? Icons.flag_outlined
+                              : Icons.play_arrow_rounded,
+                          size: 20,
+                        ),
+                        label: Text(
+                          _internalTracking
+                              ? 'Finalizar recorrido'
+                              : 'Iniciar recorrido',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),
                   if (route.points.isNotEmpty) ...[
                     const SizedBox(width: 10),
                     OutlinedButton.icon(
-                      onPressed: _resetRoute,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Reiniciar'),
+                      onPressed: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        _resetRoute();
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.evergreen,
+                        backgroundColor: AppColors.ivory,
+                        side: const BorderSide(color: AppColors.outlineStrong),
+                        minimumSize: const Size(0, 48),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text(
+                        'Reiniciar',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                 ],
@@ -1036,8 +1165,8 @@ class _LegendDot extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 10,
-          height: 10,
+          width: 9,
+          height: 9,
           decoration: BoxDecoration(
             color: color,
             shape: BoxShape.circle,
@@ -1047,7 +1176,8 @@ class _LegendDot extends StatelessWidget {
         Text(
           label,
           style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w700,
+                color: AppColors.evergreen,
               ),
         ),
       ],
@@ -1068,22 +1198,21 @@ class _MetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
-        color: colorScheme.surface,
+        color: AppColors.ivory,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colorScheme.outlineVariant),
+        border: Border.all(color: AppColors.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: colorScheme.primary),
+              Icon(icon, size: 16, color: AppColors.evergreen),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -1091,18 +1220,28 @@ class _MetricTile extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
+                    color: AppColors.evergreenMuted,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            value,
-            style: textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: colorScheme.onSurface,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: AppTheme.tabular(
+                textTheme.titleMedium?.copyWith(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.evergreen,
+                  letterSpacing: -0.3,
+                ),
+              ),
             ),
           ),
         ],
@@ -1180,7 +1319,7 @@ class _OsmMapTileLayer extends StatelessWidget {
     }
 
     return ColoredBox(
-      color: const Color(0xFFE8ECEF),
+      color: AppColors.surfaceContainer,
       child: Stack(
         clipBehavior: Clip.hardEdge,
         children: tiles,
@@ -1202,26 +1341,25 @@ class _MapZoomButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: colorScheme.surface.withValues(alpha: 0.92),
-        shape: CircleBorder(
-          side: BorderSide(color: colorScheme.outlineVariant),
+        color: AppColors.ivory.withValues(alpha: 0.94),
+        shape: const CircleBorder(
+          side: BorderSide(color: AppColors.outline),
         ),
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onPressed,
           child: SizedBox(
-            width: 28,
-            height: 28,
+            width: 30,
+            height: 30,
             child: Icon(
               icon,
               size: 16,
               color: onPressed != null
-                  ? colorScheme.onSurface
-                  : colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+                  ? AppColors.evergreen
+                  : AppColors.evergreenMuted.withValues(alpha: 0.35),
             ),
           ),
         ),

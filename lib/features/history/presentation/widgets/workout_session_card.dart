@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../domain/entities/workout_session.dart';
 
 /// Tarjeta limpia que muestra un registro histórico de [WorkoutSession] con
@@ -21,7 +25,6 @@ class WorkoutSessionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
     final _SessionVisual visual = _visualFor(session.activityType);
     final String formattedDate =
@@ -37,7 +40,7 @@ class WorkoutSessionCard extends StatelessWidget {
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.symmetric(horizontal: 24),
         decoration: BoxDecoration(
-          color: colorScheme.errorContainer,
+          color: AppColors.flare,
           borderRadius: BorderRadius.circular(20),
         ),
         child: Row(
@@ -46,14 +49,14 @@ class WorkoutSessionCard extends StatelessWidget {
             Text(
               'Eliminar',
               style: textTheme.labelLarge?.copyWith(
-                color: colorScheme.onErrorContainer,
-                fontWeight: FontWeight.w700,
+                color: AppColors.pureWhite,
+                fontWeight: FontWeight.w800,
               ),
             ),
             const SizedBox(width: 8),
-            Icon(
+            const Icon(
               Icons.delete_outline_rounded,
-              color: colorScheme.onErrorContainer,
+              color: AppColors.pureWhite,
             ),
           ],
         ),
@@ -61,10 +64,10 @@ class WorkoutSessionCard extends StatelessWidget {
       child: Card(
         elevation: 0,
         margin: EdgeInsets.zero,
-        color: colorScheme.surfaceContainerLow,
+        color: AppColors.surfaceElevated,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: colorScheme.outlineVariant),
+          side: const BorderSide(color: AppColors.outline),
         ),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -74,12 +77,19 @@ class WorkoutSessionCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  CircleAvatar(
-                    radius: 22,
-                    backgroundColor: visual.accentColor.withValues(alpha: 0.14),
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: visual.badgeBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: visual.badgeBorder != null
+                          ? Border.all(color: visual.badgeBorder!)
+                          : null,
+                    ),
                     child: Icon(
                       visual.icon,
-                      color: visual.accentColor,
+                      color: visual.badgeFg,
                       size: 22,
                     ),
                   ),
@@ -90,16 +100,23 @@ class WorkoutSessionCard extends StatelessWidget {
                       children: [
                         Text(
                           session.activityType.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: colorScheme.onSurface,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.evergreen,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           formattedDate,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.tabular(
+                            textTheme.bodySmall?.copyWith(
+                              color: AppColors.evergreenMuted,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
@@ -108,17 +125,26 @@ class WorkoutSessionCard extends StatelessWidget {
                   IconButton(
                     key: Key('edit_session_button_$keySuffix'),
                     tooltip: 'Editar sesión',
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: onEdit,
+                    icon: const Icon(
+                      Icons.edit_outlined,
+                      color: AppColors.evergreen,
+                      size: 20,
+                    ),
+                    onPressed: () {
+                      unawaited(HapticFeedback.selectionClick());
+                      onEdit();
+                    },
                   ),
                   IconButton(
                     key: Key('delete_session_button_$keySuffix'),
                     tooltip: 'Eliminar sesión',
-                    icon: Icon(
+                    icon: const Icon(
                       Icons.delete_outline_rounded,
-                      color: colorScheme.error,
+                      color: AppColors.flare,
+                      size: 20,
                     ),
                     onPressed: () async {
+                      unawaited(HapticFeedback.selectionClick());
                       final bool confirmed = await onConfirmDelete();
                       if (confirmed) {
                         onDeleted();
@@ -168,41 +194,44 @@ class WorkoutSessionCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _FallsBadge(fallsDetected: session.fallsDetected),
-                  if (session.averageSpeedKmh > 0) ...[
-                    const SizedBox(width: 8),
+                  if (session.averageSpeedKmh > 0)
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 5,
                       ),
                       decoration: BoxDecoration(
-                        color: colorScheme.surface,
+                        color: AppColors.ivory,
                         borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: colorScheme.outlineVariant),
+                        border: Border.all(color: AppColors.outline),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.speed,
                             size: 14,
-                            color: colorScheme.primary,
+                            color: AppColors.evergreen,
                           ),
                           const SizedBox(width: 5),
                           Text(
                             '${session.averageSpeedKmh.toStringAsFixed(1)} km/h',
-                            style: textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: colorScheme.onSurfaceVariant,
+                            style: AppTheme.tabular(
+                              textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.evergreen,
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ],
                 ],
               ),
               if (session.notes != null && session.notes!.trim().isNotEmpty) ...[
@@ -210,24 +239,28 @@ class WorkoutSessionCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: colorScheme.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: colorScheme.outlineVariant),
+                    color: AppColors.ivory,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.outline),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        Icons.sticky_note_2_outlined,
-                        size: 16,
-                        color: colorScheme.primary,
+                      const Padding(
+                        padding: EdgeInsets.only(top: 1),
+                        child: Icon(
+                          Icons.sticky_note_2_outlined,
+                          size: 16,
+                          color: AppColors.evergreen,
+                        ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           session.notes!.trim(),
                           style: textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurface,
+                            color: AppColors.evergreen,
+                            height: 1.4,
                           ),
                         ),
                       ),
@@ -245,19 +278,23 @@ class WorkoutSessionCard extends StatelessWidget {
   _SessionVisual _visualFor(WorkoutActivityType type) {
     switch (type) {
       case WorkoutActivityType.walking:
-        return _SessionVisual(
+        return const _SessionVisual(
           icon: Icons.directions_walk,
-          accentColor: Colors.teal.shade700,
+          badgeBg: AppColors.evergreenTint,
+          badgeFg: AppColors.evergreen,
+          badgeBorder: AppColors.evergreenBorder,
         );
       case WorkoutActivityType.running:
-        return _SessionVisual(
+        return const _SessionVisual(
           icon: Icons.directions_run,
-          accentColor: Colors.deepOrange.shade700,
+          badgeBg: AppColors.flare,
+          badgeFg: AppColors.pureWhite,
         );
       case WorkoutActivityType.mixed:
-        return _SessionVisual(
+        return const _SessionVisual(
           icon: Icons.fitness_center,
-          accentColor: Colors.indigo.shade600,
+          badgeBg: AppColors.evergreen,
+          badgeFg: AppColors.ivory,
         );
     }
   }
@@ -265,11 +302,15 @@ class WorkoutSessionCard extends StatelessWidget {
 
 class _SessionVisual {
   final IconData icon;
-  final Color accentColor;
+  final Color badgeBg;
+  final Color badgeFg;
+  final Color? badgeBorder;
 
   const _SessionVisual({
     required this.icon,
-    required this.accentColor,
+    required this.badgeBg,
+    required this.badgeFg,
+    this.badgeBorder,
   });
 }
 
@@ -286,22 +327,21 @@ class _SessionMetricPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: colorScheme.surface,
+        color: AppColors.ivory,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colorScheme.outlineVariant),
+        border: Border.all(color: AppColors.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 15, color: colorScheme.primary),
+              Icon(icon, size: 15, color: AppColors.evergreen),
               const SizedBox(width: 5),
               Expanded(
                 child: Text(
@@ -309,18 +349,28 @@ class _SessionMetricPill extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
+                    color: AppColors.evergreenMuted,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: colorScheme.onSurface,
+          const SizedBox(height: 5),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: AppTheme.tabular(
+                textTheme.titleSmall?.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.evergreen,
+                  letterSpacing: -0.2,
+                ),
+              ),
             ),
           ),
         ],
@@ -336,16 +386,15 @@ class _FallsBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
     final bool hasFalls = fallsDetected > 0;
 
-    final Color bgColor = hasFalls
-        ? colorScheme.errorContainer
-        : Colors.teal.withValues(alpha: 0.10);
-    final Color fgColor = hasFalls
-        ? colorScheme.onErrorContainer
-        : Colors.teal.shade800;
+    final Color bgColor =
+        hasFalls ? AppColors.flareTint : AppColors.evergreenTint;
+    final Color borderColor =
+        hasFalls ? AppColors.flare : AppColors.evergreenBorder;
+    final Color iconColor = hasFalls ? AppColors.flare : AppColors.evergreen;
+    final Color fgColor = hasFalls ? AppColors.flareDeep : AppColors.evergreen;
 
     final String label = hasFalls
         ? '$fallsDetected ${fallsDetected == 1 ? 'caída detectada' : 'caídas detectadas'}'
@@ -356,6 +405,10 @@ class _FallsBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: borderColor,
+          width: hasFalls ? 1.2 : 1.0,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -365,14 +418,16 @@ class _FallsBadge extends StatelessWidget {
                 ? Icons.warning_amber_rounded
                 : Icons.verified_user_outlined,
             size: 14,
-            color: fgColor,
+            color: iconColor,
           ),
           const SizedBox(width: 5),
           Text(
             label,
-            style: textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: fgColor,
+            style: AppTheme.tabular(
+              textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: fgColor,
+              ),
             ),
           ),
         ],

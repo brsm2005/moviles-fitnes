@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -6,6 +9,8 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../../core/di/injection_container.dart';
 import '../../../../core/services/emergency_contact_service.dart';
 import '../../../../core/services/tts_service.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/telemetry_widgets.dart';
 import '../../domain/entities/step_data.dart';
 import '../bloc/activity_bloc.dart';
 import '../bloc/activity_event.dart';
@@ -59,6 +64,7 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
   }
 
   Future<void> _configureEmergencyContact(BuildContext context) async {
+    unawaited(HapticFeedback.selectionClick());
     final EmergencyContactDialogResult? result =
         await showEmergencyContactDialog(
       context,
@@ -82,6 +88,7 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
         ?..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
+            backgroundColor: AppColors.evergreen,
             duration: Duration(seconds: smsGranted ? 4 : 7),
             content: Text(
               smsGranted
@@ -92,6 +99,7 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                 ? null
                 : SnackBarAction(
                     label: 'Abrir ajustes',
+                    textColor: AppColors.ivory,
                     onPressed: () {
                       openAppSettings();
                     },
@@ -130,7 +138,6 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return BlocConsumer<ActivityBloc, ActivityState>(
@@ -143,17 +150,15 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
       },
       builder: (BuildContext context, ActivityState state) {
         final StepData stepData = state.stepData;
-        final _ActivityVisual visual = _visualForActivity(
-          stepData.activityType,
-          colorScheme,
-        );
+        final _ActivityVisual visual = _visualForActivity(stepData.activityType);
 
         return Card(
           elevation: 0,
-          color: colorScheme.surfaceContainerLow,
+          margin: EdgeInsets.zero,
+          color: AppColors.surfaceElevated,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: colorScheme.outlineVariant),
+            side: const BorderSide(color: AppColors.outline),
           ),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -163,106 +168,183 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.sensors, color: colorScheme.primary, size: 22),
-                    const SizedBox(width: 8),
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppColors.evergreenTint,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: AppColors.evergreenBorder),
+                      ),
+                      child: const Icon(
+                        Icons.sensors,
+                        color: AppColors.evergreen,
+                        size: 19,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         'Sensores y Actividad',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.evergreen,
                         ),
                       ),
                     ),
-                    if (state.isMonitoring)
+                    if (state.isMonitoring) ...[
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
-                          vertical: 4,
+                          vertical: 5,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.green.withValues(alpha: 0.14),
+                          color: AppColors.evergreenTint,
                           borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: AppColors.evergreenBorder),
                         ),
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.circle, size: 8, color: Colors.green),
-                            SizedBox(width: 6),
+                            LivePulseDot(
+                              color: AppColors.evergreen,
+                              size: 7.5,
+                            ),
+                            SizedBox(width: 5),
                             Text(
                               'Activo',
                               style: TextStyle(
-                                color: Colors.green,
+                                color: AppColors.evergreen,
                                 fontSize: 12,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.1,
                               ),
                             ),
                           ],
                         ),
                       ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.all(16),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: visual.backgroundColor,
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: visual.accentColor.withValues(alpha: 0.4),
+                      color: visual.borderColor,
+                      width: visual.emphasizedBorder ? 1.5 : 1.1,
                     ),
                   ),
                   child: Row(
                     children: [
-                      CircleAvatar(
-                        radius: 26,
-                        backgroundColor:
-                            visual.accentColor.withValues(alpha: 0.18),
-                        child: Icon(
-                          visual.icon,
-                          color: visual.accentColor,
-                          size: 28,
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 240),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder:
+                            (Widget child, Animation<double> animation) {
+                          return FadeTransition(
+                            opacity: animation,
+                            child: ScaleTransition(
+                              scale: Tween<double>(begin: 0.86, end: 1.0)
+                                  .animate(animation),
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: Container(
+                          key: ValueKey<ActivityType>(stepData.activityType),
+                          width: 50,
+                          height: 50,
+                          decoration: BoxDecoration(
+                            color: visual.iconBgColor,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            visual.icon,
+                            color: visual.iconFgColor,
+                            size: 26,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               'Estado actual',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: textTheme.labelSmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
+                                color: AppColors.evergreenMuted,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                             const SizedBox(height: 2),
-                            Text(
-                              stepData.activityType.label,
-                              key: const Key('activity_status_label'),
-                              style: textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: visual.accentColor,
+                            AnimatedDefaultTextStyle(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              style: (textTheme.titleLarge ?? const TextStyle())
+                                  .copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: visual.labelColor,
+                                letterSpacing: -0.3,
+                              ),
+                              child: Text(
+                                stepData.activityType.label,
+                                key: const Key('activity_status_label'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            'Magnitud',
-                            style: textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.ivory,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: visual.borderColor.withValues(alpha: 0.75),
                           ),
-                          Text(
-                            '${stepData.magnitude.toStringAsFixed(2)} m/s²',
-                            key: const Key('activity_magnitude_value'),
-                            style: textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Magnitud',
+                              style: textTheme.labelSmall?.copyWith(
+                                color: AppColors.evergreenMuted,
+                                fontSize: 11,
+                              ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 2),
+                            Text(
+                              '${stepData.magnitude.toStringAsFixed(2)} m/s²',
+                              key: const Key('activity_magnitude_value'),
+                              style: AppTheme.tabular(
+                                textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.evergreen,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -282,7 +364,8 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                       child: _SensorMetricTile(
                         icon: Icons.local_fire_department_outlined,
                         label: 'Calorías',
-                        value: '${stepData.estimatedCalories.toStringAsFixed(1)} kcal',
+                        value:
+                            '${stepData.estimatedCalories.toStringAsFixed(1)} kcal',
                       ),
                     ),
                   ],
@@ -292,41 +375,71 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: colorScheme.errorContainer,
+                      color: AppColors.flareTint,
                       borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.flareBorder),
                     ),
-                    child: Text(
-                      state.errorMessage!,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onErrorContainer,
-                      ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: AppColors.flare,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            state.errorMessage!,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: AppColors.flareDeep,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 Row(
                   children: [
                     Expanded(
-                      child: FilledButton.icon(
-                        key: const Key('toggle_activity_monitoring_button'),
-                        onPressed: () {
-                          final ActivityBloc bloc =
-                              context.read<ActivityBloc>();
-                          if (state.isMonitoring) {
-                            bloc.add(const StopActivityMonitoring());
-                          } else {
-                            bloc.add(const StartActivityMonitoring());
-                          }
-                        },
-                        icon: Icon(
-                          state.isMonitoring
-                              ? Icons.stop_circle_outlined
-                              : Icons.play_arrow_rounded,
-                        ),
-                        label: Text(
-                          state.isMonitoring
-                              ? 'Detener sensores'
-                              : 'Iniciar sensores',
+                      child: TactilePressScale(
+                        child: FilledButton.icon(
+                          key: const Key('toggle_activity_monitoring_button'),
+                          onPressed: () {
+                            unawaited(HapticFeedback.mediumImpact());
+                            final ActivityBloc bloc =
+                                context.read<ActivityBloc>();
+                            if (state.isMonitoring) {
+                              bloc.add(const StopActivityMonitoring());
+                            } else {
+                              bloc.add(const StartActivityMonitoring());
+                            }
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: state.isMonitoring
+                                ? AppColors.evergreenDeep
+                                : AppColors.evergreen,
+                            foregroundColor: AppColors.ivory,
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: Icon(
+                            state.isMonitoring
+                                ? Icons.stop_circle_outlined
+                                : Icons.play_arrow_rounded,
+                            size: 20,
+                          ),
+                          label: Text(
+                            state.isMonitoring
+                                ? 'Detener sensores'
+                                : 'Iniciar sensores',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                     ),
@@ -334,62 +447,102 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                       const SizedBox(width: 10),
                       OutlinedButton.icon(
                         onPressed: () {
+                          unawaited(HapticFeedback.selectionClick());
                           context
                               .read<ActivityBloc>()
                               .add(const ResetActivitySession());
                         },
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Reiniciar'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.evergreen,
+                          backgroundColor: AppColors.ivory,
+                          side: const BorderSide(
+                            color: AppColors.outlineStrong,
+                          ),
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text(
+                          'Reiniciar',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ],
                 ),
                 const SizedBox(height: 10),
-                InkWell(
-                  key: const Key('configure_emergency_contact_row'),
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => _configureEmergencyContact(context),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colorScheme.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: colorScheme.outlineVariant),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _emergencyContact != null
-                              ? Icons.contact_phone_rounded
-                              : Icons.person_add_alt_1_outlined,
-                          size: 18,
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    key: const Key('configure_emergency_contact_row'),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => _configureEmergencyContact(context),
+                    child: Ink(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _emergencyContact != null
+                            ? AppColors.evergreenTint.withValues(alpha: 0.7)
+                            : AppColors.ivory,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
                           color: _emergencyContact != null
-                              ? Colors.teal.shade700
-                              : colorScheme.primary,
+                              ? AppColors.evergreenBorder
+                              : AppColors.outline,
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _emergencyContact != null
-                                ? 'Contacto SOS SMS: ${_emergencyContact!.displayLabel}'
-                                : 'Configurar contacto de emergencia (SMS)',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: colorScheme.onSurface,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: _emergencyContact != null
+                                  ? AppColors.evergreen
+                                  : AppColors.surfaceContainer,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Icon(
+                              _emergencyContact != null
+                                  ? Icons.contact_phone_rounded
+                                  : Icons.person_add_alt_1_outlined,
+                              size: 15,
+                              color: _emergencyContact != null
+                                  ? AppColors.ivory
+                                  : AppColors.evergreen,
                             ),
                           ),
-                        ),
-                        Icon(
-                          Icons.edit_outlined,
-                          size: 16,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ],
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _emergencyContact != null
+                                  ? 'Contacto SOS SMS: ${_emergencyContact!.displayLabel}'
+                                  : 'Configurar contacto de emergencia (SMS)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.evergreen,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Icon(
+                            Icons.edit_outlined,
+                            size: 16,
+                            color: AppColors.evergreenMuted,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -405,12 +558,13 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                         onPressed: state.fallAlertActive
                             ? null
                             : () {
+                                unawaited(HapticFeedback.heavyImpact());
                                 context
                                     .read<ActivityBloc>()
                                     .add(const SimulateFallRequested());
                               },
                         style: TextButton.styleFrom(
-                          foregroundColor: colorScheme.onSurfaceVariant,
+                          foregroundColor: AppColors.evergreenMuted,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
                             vertical: 4,
@@ -418,15 +572,16 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
                           visualDensity: VisualDensity.compact,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        icon: Icon(
+                        icon: const Icon(
                           Icons.warning_amber_rounded,
                           size: 16,
-                          color: colorScheme.error.withValues(alpha: 0.75),
+                          color: AppColors.flare,
                         ),
                         label: Text(
                           'Simular Caída',
                           style: textTheme.labelSmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
+                            color: AppColors.evergreenMuted,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
@@ -441,34 +596,45 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
     );
   }
 
-  _ActivityVisual _visualForActivity(
-    ActivityType activity,
-    ColorScheme colorScheme,
-  ) {
+  _ActivityVisual _visualForActivity(ActivityType activity) {
     switch (activity) {
       case ActivityType.stationary:
-        return _ActivityVisual(
+        return const _ActivityVisual(
           icon: Icons.accessibility_new,
-          accentColor: colorScheme.secondary,
-          backgroundColor: colorScheme.surface,
+          iconBgColor: AppColors.surfaceContainer,
+          iconFgColor: AppColors.evergreen,
+          labelColor: AppColors.evergreen,
+          backgroundColor: AppColors.ivory,
+          borderColor: AppColors.outline,
         );
       case ActivityType.walking:
-        return _ActivityVisual(
+        return const _ActivityVisual(
           icon: Icons.directions_walk,
-          accentColor: Colors.teal.shade700,
-          backgroundColor: Colors.teal.withValues(alpha: 0.08),
+          iconBgColor: AppColors.evergreen,
+          iconFgColor: AppColors.ivory,
+          labelColor: AppColors.evergreen,
+          backgroundColor: AppColors.evergreenTint,
+          borderColor: AppColors.evergreenBorder,
         );
       case ActivityType.running:
-        return _ActivityVisual(
+        return const _ActivityVisual(
           icon: Icons.directions_run,
-          accentColor: Colors.deepOrange.shade700,
-          backgroundColor: Colors.deepOrange.withValues(alpha: 0.08),
+          iconBgColor: AppColors.flare,
+          iconFgColor: AppColors.pureWhite,
+          labelColor: AppColors.flareDeep,
+          backgroundColor: AppColors.flareTint,
+          borderColor: AppColors.flareBorder,
+          emphasizedBorder: true,
         );
       case ActivityType.fall:
-        return _ActivityVisual(
+        return const _ActivityVisual(
           icon: Icons.warning_amber_rounded,
-          accentColor: colorScheme.error,
-          backgroundColor: colorScheme.errorContainer.withValues(alpha: 0.55),
+          iconBgColor: AppColors.flare,
+          iconFgColor: AppColors.pureWhite,
+          labelColor: AppColors.flareDeep,
+          backgroundColor: AppColors.flareTint,
+          borderColor: AppColors.flare,
+          emphasizedBorder: true,
         );
     }
   }
@@ -476,13 +642,21 @@ class _ActivityMonitorWidgetState extends State<ActivityMonitorWidget> {
 
 class _ActivityVisual {
   final IconData icon;
-  final Color accentColor;
+  final Color iconBgColor;
+  final Color iconFgColor;
+  final Color labelColor;
   final Color backgroundColor;
+  final Color borderColor;
+  final bool emphasizedBorder;
 
   const _ActivityVisual({
     required this.icon,
-    required this.accentColor,
+    required this.iconBgColor,
+    required this.iconFgColor,
+    required this.labelColor,
     required this.backgroundColor,
+    required this.borderColor,
+    this.emphasizedBorder = false,
   });
 }
 
@@ -499,37 +673,50 @@ class _SensorMetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
-        color: colorScheme.surface,
+        color: AppColors.ivory,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colorScheme.outlineVariant),
+        border: Border.all(color: AppColors.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: colorScheme.primary),
+              Icon(icon, size: 16, color: AppColors.evergreen),
               const SizedBox(width: 6),
-              Text(
-                label,
-                style: textTheme.labelSmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: AppColors.evergreenMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            value,
-            style: textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: colorScheme.onSurface,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: AppTheme.tabular(
+                textTheme.titleMedium?.copyWith(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.evergreen,
+                  letterSpacing: -0.3,
+                ),
+              ),
             ),
           ),
         ],

@@ -6,6 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/services/emergency_contact_service.dart';
 import '../../../../core/services/tts_service.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/telemetry_widgets.dart';
 
 /// Función que abre el marcador telefónico predeterminado con el [uri] (`tel:911`)
 /// sin iniciar la llamada automáticamente.
@@ -97,6 +99,7 @@ Future<bool?> showFallAlertDialog(
   return showDialog<bool>(
     context: context,
     barrierDismissible: false,
+    barrierColor: AppColors.evergreenDeep.withValues(alpha: 0.72),
     builder: (BuildContext dialogContext) {
       return FallAlertDialog(
         ttsService: ttsService,
@@ -210,6 +213,8 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
     _remainingSeconds = widget.timeoutDuration.inSeconds;
     _dialerRemainingSeconds = widget.emergencyDialerDelay.inSeconds;
 
+    unawaited(HapticFeedback.heavyImpact());
+
     if (widget.speakInitialAlert) {
       unawaited(widget.ttsService?.announceFallAlert());
     }
@@ -281,6 +286,8 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
     _countdownTimer?.cancel();
     _countdownTimer = null;
     _stopBeepTimers();
+
+    unawaited(HapticFeedback.heavyImpact());
 
     setState(() {
       _isUrgent = true;
@@ -383,6 +390,7 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
   }
 
   void _confirmOk() {
+    unawaited(HapticFeedback.mediumImpact());
     _cancelAllTimers();
 
     unawaited(widget.ttsService?.stop());
@@ -401,7 +409,6 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
     final int totalSeconds = widget.timeoutDuration.inSeconds;
     final double progress = totalSeconds > 0
@@ -418,195 +425,312 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
       canPop: false,
       child: AlertDialog(
         key: const Key('fall_alert_dialog'),
-        icon: Icon(
-          _isUrgent ? Icons.emergency_rounded : Icons.warning_amber_rounded,
-          size: 44,
-          color: _isUrgent ? colorScheme.error : Colors.orange.shade800,
+        backgroundColor: AppColors.ivory,
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(
+            color: AppColors.flare,
+            width: _isUrgent ? 2.5 : 2.0,
+          ),
         ),
+        iconPadding: const EdgeInsets.only(top: 22, bottom: 8),
+        icon: Center(
+          child: Container(
+            width: 76,
+            height: 76,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppColors.flareTint,
+              border: Border.all(
+                color: AppColors.flare.withValues(alpha: 0.35),
+                width: 2,
+              ),
+            ),
+            child: Center(
+              child: Container(
+                width: 58,
+                height: 58,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.flare,
+                ),
+                child: Icon(
+                  _isUrgent
+                      ? Icons.emergency_rounded
+                      : Icons.warning_amber_rounded,
+                  size: 32,
+                  color: AppColors.pureWhite,
+                ),
+              ),
+            ),
+          ),
+        ),
+        titlePadding: const EdgeInsets.fromLTRB(22, 4, 22, 6),
         title: Text(
           FallAlertDialog.dialogTitle,
           textAlign: TextAlign.center,
           style: textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.bold,
-            color: _isUrgent ? colorScheme.error : colorScheme.onSurface,
+            fontSize: 24,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.4,
+            color: _isUrgent ? AppColors.flareDeep : AppColors.evergreen,
           ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Se ha detectado una caída brusca. Por favor confirma si te encuentras bien.',
-              textAlign: TextAlign.center,
-              style: textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (!_isUrgent) ...[
-              Container(
-                key: const Key('fall_alert_countdown_banner'),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
+        contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Se ha detectado una caída brusca. Por favor confirma si te encuentras bien.',
+                textAlign: TextAlign.center,
+                style: textTheme.bodyMedium?.copyWith(
+                  color: AppColors.evergreenMuted,
+                  height: 1.4,
                 ),
-                child: Column(
-                  children: [
-                    Text(
-                      'Alerta urgente automática en $_remainingSeconds s',
-                      textAlign: TextAlign.center,
-                      style: textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
+              ),
+              const SizedBox(height: 16),
+              if (!_isUrgent) ...[
+                Container(
+                  key: const Key('fall_alert_countdown_banner'),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.flareTint,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: AppColors.flareBorder,
+                      width: 1.3,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Alerta urgente automática en $_remainingSeconds s',
+                        textAlign: TextAlign.center,
+                        style: AppTheme.tabular(
+                          textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.flareDeep,
+                          ),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(
-                      value: progress,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ],
-                ),
-              ),
-            ] else ...[
-              Container(
-                key: const Key('fall_alert_urgent_message'),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: colorScheme.error,
-                    width: 1.5,
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 8,
+                          color: AppColors.flare,
+                          backgroundColor: AppColors.flareContainer,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.campaign_rounded,
-                          color: colorScheme.error,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            FallAlertDialog.urgentTitle,
-                            style: textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: colorScheme.onErrorContainer,
-                            ),
-                          ),
-                        ),
-                      ],
+              ] else ...[
+                Container(
+                  key: const Key('fall_alert_urgent_message'),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.flareTint,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: AppColors.flare,
+                      width: 1.8,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      FallAlertDialog.urgentReinforcementMessage,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onErrorContainer,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (!_dialerOpened) ...[
-                      Text(
-                        hasContact
-                            ? 'Enviando SMS a ${contact.displayLabel} y abriendo 911 en $_dialerRemainingSeconds s...'
-                            : 'Abriendo teléfono con 911 en $_dialerRemainingSeconds s...',
-                        key: const Key('fall_alert_dialer_countdown'),
-                        style: textTheme.labelMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: colorScheme.error,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      LinearProgressIndicator(
-                        value: dialerProgress,
-                        color: colorScheme.error,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ] else ...[
-                      Row(
-                        key: const Key('fall_alert_dialer_opened_banner'),
-                        children: [
-                          Icon(
-                            Icons.phone_forwarded_rounded,
-                            size: 16,
-                            color: colorScheme.error,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              FallAlertDialog.dialerOpenedMessage,
-                              style: textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: colorScheme.onErrorContainer,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_smsSending || _smsResult != null) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          key: const Key('fall_alert_sms_status_banner'),
+                        decoration: BoxDecoration(
+                          color: AppColors.flare,
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Row(
                           children: [
-                            if (_smsSending)
-                              const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            else
-                              Icon(
-                                _smsResult!.success
-                                    ? Icons.sms_outlined
-                                    : Icons.error_outline,
-                                size: 16,
-                                color: _smsResult!.success
-                                    ? Colors.green.shade800
-                                    : colorScheme.error,
-                              ),
-                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.campaign_rounded,
+                              color: AppColors.pureWhite,
+                              size: 19,
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                _smsSending
-                                    ? 'Enviando SMS automático de emergencia...'
-                                    : _smsResult!.message,
-                                style: textTheme.labelSmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: colorScheme.onErrorContainer,
+                                FallAlertDialog.urgentTitle,
+                                style: textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.pureWhite,
                                 ),
                               ),
                             ),
                           ],
                         ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        FallAlertDialog.urgentReinforcementMessage,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppColors.flareDeep,
+                          fontWeight: FontWeight.w600,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (!_dialerOpened) ...[
+                        Text(
+                          hasContact
+                              ? 'Enviando SMS a ${contact.displayLabel} y abriendo 911 en $_dialerRemainingSeconds s...'
+                              : 'Abriendo teléfono con 911 en $_dialerRemainingSeconds s...',
+                          key: const Key('fall_alert_dialer_countdown'),
+                          style: AppTheme.tabular(
+                            textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.flareDeep,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: dialerProgress,
+                            minHeight: 8,
+                            color: AppColors.flare,
+                            backgroundColor: AppColors.flareContainer,
+                          ),
+                        ),
+                      ] else ...[
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.ivory,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.flareBorder),
+                          ),
+                          child: Row(
+                            key: const Key('fall_alert_dialer_opened_banner'),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(
+                                Icons.phone_forwarded_rounded,
+                                size: 17,
+                                color: AppColors.flare,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  FallAlertDialog.dialerOpenedMessage,
+                                  style: textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.flareDeep,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_smsSending || _smsResult != null) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.ivory,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: (_smsResult?.success ?? false)
+                                    ? AppColors.evergreenBorder
+                                    : AppColors.flareBorder,
+                              ),
+                            ),
+                            child: Row(
+                              key: const Key('fall_alert_sms_status_banner'),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (_smsSending)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 1),
+                                    child: SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.flare,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Icon(
+                                    _smsResult!.success
+                                        ? Icons.sms_outlined
+                                        : Icons.error_outline,
+                                    size: 17,
+                                    color: _smsResult!.success
+                                        ? AppColors.evergreen
+                                        : AppColors.flare,
+                                  ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _smsSending
+                                        ? 'Enviando SMS automático de emergencia...'
+                                        : _smsResult!.message,
+                                    style: textTheme.labelSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: (_smsResult?.success ?? false)
+                                          ? AppColors.evergreen
+                                          : AppColors.flareDeep,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
         actionsAlignment: MainAxisAlignment.center,
         actions: [
-          FilledButton.icon(
-            key: const Key('fall_alert_confirm_button'),
-            onPressed: _confirmOk,
-            style: FilledButton.styleFrom(
-              backgroundColor: _isUrgent ? colorScheme.error : colorScheme.primary,
-              foregroundColor:
-                  _isUrgent ? colorScheme.onError : colorScheme.onPrimary,
-              minimumSize: const Size(double.infinity, 48),
+          SizedBox(
+            width: double.infinity,
+            child: TactilePressScale(
+              child: FilledButton.icon(
+                key: const Key('fall_alert_confirm_button'),
+                onPressed: _confirmOk,
+                style: FilledButton.styleFrom(
+                  backgroundColor:
+                      _isUrgent ? AppColors.flare : AppColors.evergreen,
+                  foregroundColor:
+                      _isUrgent ? AppColors.pureWhite : AppColors.ivory,
+                  minimumSize: const Size(double.infinity, 56),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+                icon: const Icon(Icons.check_circle_outline, size: 22),
+                label: const Text(FallAlertDialog.confirmButtonLabel),
+              ),
             ),
-            icon: const Icon(Icons.check_circle_outline),
-            label: const Text(FallAlertDialog.confirmButtonLabel),
           ),
         ],
       ),

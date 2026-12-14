@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/di/injection_container.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/telemetry_widgets.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../auth/presentation/bloc/auth_event.dart';
 import '../../../history/domain/entities/workout_session.dart';
@@ -136,6 +140,7 @@ class _HomePageState extends State<HomePage> {
   void _retryPendingSessionSave() {
     final WorkoutSession? pending = _pendingRetrySession;
     if (pending == null || _historyBloc.state.isSubmitting) return;
+    unawaited(HapticFeedback.mediumImpact());
     setState(() {
       _pendingSaveError = null;
     });
@@ -158,8 +163,6 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-
     return MultiBlocProvider(
       providers: [
         BlocProvider<ActivityBloc>.value(value: _activityBloc),
@@ -190,12 +193,13 @@ class _HomePageState extends State<HomePage> {
                     state.successMessage ??
                         'Sesión guardada automáticamente en el historial.',
                   ),
-                  backgroundColor: colorScheme.primary,
+                  backgroundColor: AppColors.evergreen,
                   action: _currentIndex == 0
                       ? SnackBarAction(
                           label: 'Ver historial',
-                          textColor: colorScheme.onPrimary,
+                          textColor: AppColors.ivory,
                           onPressed: () {
+                            unawaited(HapticFeedback.selectionClick());
                             setState(() => _currentIndex = 1);
                             if (_historyBloc.state.status ==
                                 HistoryStatus.initial) {
@@ -218,33 +222,74 @@ class _HomePageState extends State<HomePage> {
               ..showSnackBar(
                 SnackBar(
                   content: Text(state.errorMessage!),
-                  backgroundColor: colorScheme.error,
+                  backgroundColor: AppColors.flare,
                 ),
               );
             _historyBloc.add(const ClearHistoryFeedback());
           }
         },
         child: Scaffold(
+          backgroundColor: AppColors.ivory,
           appBar: AppBar(
-            title: Text(
-              _currentIndex == 0 ? 'Actividad en Vivo' : 'Historial BaaS',
+            backgroundColor: AppColors.evergreen,
+            foregroundColor: AppColors.ivory,
+            elevation: 0,
+            titleSpacing: 16,
+            title: Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: AppColors.ivory.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppColors.ivory.withValues(alpha: 0.24),
+                    ),
+                  ),
+                  child: Icon(
+                    _currentIndex == 0
+                        ? Icons.monitor_heart_outlined
+                        : Icons.timeline_rounded,
+                    size: 17,
+                    color: AppColors.ivory,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _currentIndex == 0 ? 'Actividad en Vivo' : 'Historial BaaS',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.ivory,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                ),
+              ],
             ),
             actions: [
               if (_currentIndex == 1)
                 IconButton(
                   tooltip: 'Actualizar historial',
-                  icon: const Icon(Icons.refresh),
+                  icon: const Icon(Icons.refresh, color: AppColors.ivory),
                   onPressed: () {
+                    unawaited(HapticFeedback.selectionClick());
                     _historyBloc.add(const LoadWorkoutHistory());
                   },
                 ),
               IconButton(
                 tooltip: 'Cerrar sesión',
-                icon: const Icon(Icons.logout),
+                icon: const Icon(Icons.logout, color: AppColors.ivory),
                 onPressed: () {
+                  unawaited(HapticFeedback.selectionClick());
                   context.read<AuthBloc>().add(const LogoutRequested());
                 },
               ),
+              const SizedBox(width: 4),
             ],
           ),
           body: IndexedStack(
@@ -265,29 +310,53 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _currentIndex,
-            onDestinationSelected: (int index) {
-              setState(() {
-                _currentIndex = index;
-              });
-              if (index == 1 &&
-                  _historyBloc.state.status == HistoryStatus.initial) {
-                _historyBloc.add(const LoadWorkoutHistory());
-              }
-            },
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.directions_run_outlined),
-                selectedIcon: Icon(Icons.directions_run),
-                label: 'Actividad en Vivo',
+          bottomNavigationBar: DecoratedBox(
+            decoration: const BoxDecoration(
+              color: AppColors.ivory,
+              border: Border(
+                top: BorderSide(color: AppColors.outline, width: 1),
               ),
-              NavigationDestination(
-                icon: Icon(Icons.history_outlined),
-                selectedIcon: Icon(Icons.history),
-                label: 'Historial BaaS',
-              ),
-            ],
+            ),
+            child: NavigationBar(
+              backgroundColor: AppColors.ivory,
+              surfaceTintColor: Colors.transparent,
+              indicatorColor: AppColors.evergreen,
+              selectedIndex: _currentIndex,
+              onDestinationSelected: (int index) {
+                unawaited(HapticFeedback.selectionClick());
+                setState(() {
+                  _currentIndex = index;
+                });
+                if (index == 1 &&
+                    _historyBloc.state.status == HistoryStatus.initial) {
+                  _historyBloc.add(const LoadWorkoutHistory());
+                }
+              },
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(
+                    Icons.directions_run_outlined,
+                    color: AppColors.evergreenMuted,
+                  ),
+                  selectedIcon: Icon(
+                    Icons.directions_run,
+                    color: AppColors.ivory,
+                  ),
+                  label: 'Actividad en Vivo',
+                ),
+                NavigationDestination(
+                  icon: Icon(
+                    Icons.history_outlined,
+                    color: AppColors.evergreenMuted,
+                  ),
+                  selectedIcon: Icon(
+                    Icons.history,
+                    color: AppColors.ivory,
+                  ),
+                  label: 'Historial BaaS',
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -316,13 +385,12 @@ class _WorkoutTabBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
     final bool hasRetryPending =
         pendingRetrySession != null && pendingSaveError != null;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -346,7 +414,8 @@ class _WorkoutTabBody extends StatelessWidget {
               final IconData buttonIcon;
 
               if (isSaving) {
-                subtitle = 'Sincronizando tu sesión con el historial en la nube...';
+                subtitle =
+                    'Sincronizando tu sesión con el historial en la nube...';
                 buttonLabel = 'Guardando sesión...';
                 buttonIcon = Icons.cloud_upload_outlined;
               } else if (hasRetryPending) {
@@ -371,18 +440,39 @@ class _WorkoutTabBody extends StatelessWidget {
                 buttonIcon = Icons.cloud_done_outlined;
               }
 
+              final Color cardColor = hasRetryPending
+                  ? AppColors.flareTint
+                  : hasSavedCurrentSession
+                      ? AppColors.evergreenTint
+                      : AppColors.surfaceElevated;
+              final Color borderColor = hasRetryPending
+                  ? AppColors.flare
+                  : hasSavedCurrentSession
+                      ? AppColors.evergreenBorder
+                      : AppColors.outline;
+              final Color badgeBg = hasRetryPending
+                  ? AppColors.flare
+                  : AppColors.evergreen;
+              final Color badgeFg = hasRetryPending
+                  ? AppColors.pureWhite
+                  : AppColors.ivory;
+              final Color titleColor = hasRetryPending
+                  ? AppColors.flareDeep
+                  : AppColors.evergreen;
+              final Color bodyColor = hasRetryPending
+                  ? AppColors.flareDeep
+                  : AppColors.evergreenMuted;
+
               return Card(
                 key: const Key('save_session_status_card'),
                 elevation: 0,
-                color: hasRetryPending
-                    ? colorScheme.errorContainer.withValues(alpha: 0.45)
-                    : colorScheme.surfaceContainerLow,
+                margin: EdgeInsets.zero,
+                color: cardColor,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(20),
                   side: BorderSide(
-                    color: hasRetryPending
-                        ? colorScheme.error.withValues(alpha: 0.5)
-                        : colorScheme.outlineVariant,
+                    color: borderColor,
+                    width: hasRetryPending ? 1.5 : 1.0,
                   ),
                 ),
                 child: Padding(
@@ -392,64 +482,92 @@ class _WorkoutTabBody extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Icon(
-                            hasRetryPending
-                                ? Icons.cloud_off_rounded
-                                : Icons.cloud_upload_outlined,
-                            color: hasRetryPending
-                                ? colorScheme.error
-                                : colorScheme.primary,
-                            size: 22,
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                            child: Icon(
+                              hasRetryPending
+                                  ? Icons.cloud_off_rounded
+                                  : hasSavedCurrentSession
+                                      ? Icons.cloud_done_rounded
+                                      : Icons.cloud_upload_outlined,
+                              color: badgeFg,
+                              size: 19,
+                            ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               hasRetryPending
                                   ? 'Sin conexión · Pendiente de guardar'
                                   : 'Guardado Automático',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                               style: textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: hasRetryPending
-                                    ? colorScheme.onErrorContainer
-                                    : null,
+                                fontWeight: FontWeight.w800,
+                                color: titleColor,
                               ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       Text(
                         subtitle,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: hasRetryPending
-                              ? colorScheme.onErrorContainer
-                              : colorScheme.onSurfaceVariant,
+                        style: AppTheme.tabular(
+                          textTheme.bodySmall?.copyWith(
+                            color: bodyColor,
+                            height: 1.4,
+                            fontWeight: hasRetryPending
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 14),
-                      FilledButton.icon(
-                        key: const Key('finish_and_save_session_button'),
-                        onPressed: canRetry ? onRetrySave : null,
-                        style: FilledButton.styleFrom(
-                          backgroundColor:
-                              hasRetryPending ? colorScheme.error : null,
-                          foregroundColor:
-                              hasRetryPending ? colorScheme.onError : null,
-                          minimumSize: const Size.fromHeight(48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                      TactilePressScale(
+                        enabled: canRetry,
+                        child: FilledButton.icon(
+                          key: const Key('finish_and_save_session_button'),
+                          onPressed: canRetry ? onRetrySave : null,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: hasRetryPending
+                                ? AppColors.flare
+                                : AppColors.evergreen,
+                            foregroundColor: hasRetryPending
+                                ? AppColors.pureWhite
+                                : AppColors.ivory,
+                            disabledBackgroundColor: hasSavedCurrentSession
+                                ? AppColors.evergreen.withValues(alpha: 0.14)
+                                : AppColors.surfaceContainer,
+                            disabledForegroundColor: hasSavedCurrentSession
+                                ? AppColors.evergreen
+                                : AppColors.evergreenMuted,
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: isSaving
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: AppColors.evergreen,
+                                  ),
+                                )
+                              : Icon(buttonIcon, size: 19),
+                          label: Text(
+                            buttonLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        icon: isSaving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                ),
-                              )
-                            : Icon(buttonIcon),
-                        label: Text(buttonLabel),
                       ),
                     ],
                   ),

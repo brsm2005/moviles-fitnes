@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../domain/entities/workout_session.dart';
 import '../bloc/history_bloc.dart';
 import '../bloc/history_event.dart';
@@ -66,34 +70,70 @@ class _HistoryPageState extends State<HistoryPage> {
   ) async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
+      barrierColor: AppColors.evergreenDeep.withValues(alpha: 0.55),
       builder: (BuildContext dialogContext) {
-        final ColorScheme colorScheme = Theme.of(dialogContext).colorScheme;
+        final TextTheme textTheme = Theme.of(dialogContext).textTheme;
         return AlertDialog(
+          backgroundColor: AppColors.ivory,
+          surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: AppColors.flareBorder, width: 1.4),
           ),
           title: Row(
             children: [
-              Icon(Icons.delete_forever_outlined, color: colorScheme.error),
-              const SizedBox(width: 8),
-              const Text('Eliminar sesión'),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: AppColors.flareTint,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: AppColors.flareBorder),
+                ),
+                child: const Icon(
+                  Icons.delete_forever_outlined,
+                  color: AppColors.flare,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Eliminar sesión',
+                  style: textTheme.titleLarge?.copyWith(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.evergreen,
+                  ),
+                ),
+              ),
             ],
           ),
           content: Text(
             '¿Seguro que deseas eliminar esta sesión de ${session.activityType.label}? Esta acción no se puede deshacer.',
+            style: textTheme.bodyMedium?.copyWith(
+              color: AppColors.evergreenMuted,
+              height: 1.4,
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.evergreenMuted,
+              ),
               child: const Text('Cancelar'),
             ),
             FilledButton(
               key: const Key('confirm_delete_session_button'),
               style: FilledButton.styleFrom(
-                backgroundColor: colorScheme.error,
-                foregroundColor: colorScheme.onError,
+                backgroundColor: AppColors.flare,
+                foregroundColor: AppColors.pureWhite,
               ),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
+              onPressed: () {
+                unawaited(HapticFeedback.mediumImpact());
+                Navigator.of(dialogContext).pop(true);
+              },
               child: const Text('Eliminar'),
             ),
           ],
@@ -112,8 +152,6 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-
     return BlocConsumer<HistoryBloc, HistoryState>(
       listenWhen: (HistoryState previous, HistoryState current) =>
           previous.successMessage != current.successMessage ||
@@ -128,7 +166,7 @@ class _HistoryPageState extends State<HistoryPage> {
               ..showSnackBar(
                 SnackBar(
                   content: Text(state.successMessage!),
-                  backgroundColor: colorScheme.primary,
+                  backgroundColor: AppColors.evergreen,
                 ),
               );
             context.read<HistoryBloc>().add(const ClearHistoryFeedback());
@@ -139,7 +177,7 @@ class _HistoryPageState extends State<HistoryPage> {
             ..showSnackBar(
               SnackBar(
                 content: Text(state.errorMessage!),
-                backgroundColor: colorScheme.error,
+                backgroundColor: AppColors.flare,
               ),
             );
           context.read<HistoryBloc>().add(const ClearHistoryFeedback());
@@ -147,7 +185,9 @@ class _HistoryPageState extends State<HistoryPage> {
       },
       builder: (BuildContext context, HistoryState state) {
         if (state.isLoading && state.sessions.isEmpty) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(
+            child: CircularProgressIndicator(color: AppColors.evergreen),
+          );
         }
 
         if (state.status == HistoryStatus.error && state.sessions.isEmpty) {
@@ -155,6 +195,7 @@ class _HistoryPageState extends State<HistoryPage> {
             message: state.errorMessage ??
                 'No se pudo cargar el historial de actividad.',
             onRetry: () {
+              unawaited(HapticFeedback.mediumImpact());
               context.read<HistoryBloc>().add(const LoadWorkoutHistory());
             },
           );
@@ -162,6 +203,8 @@ class _HistoryPageState extends State<HistoryPage> {
 
         if (state.sessions.isEmpty) {
           return RefreshIndicator(
+            color: AppColors.evergreen,
+            backgroundColor: AppColors.ivory,
             onRefresh: () async {
               context.read<HistoryBloc>().add(const LoadWorkoutHistory());
             },
@@ -179,9 +222,15 @@ class _HistoryPageState extends State<HistoryPage> {
         return Column(
           children: [
             if (state.isSubmitting)
-              const LinearProgressIndicator(minHeight: 3),
+              const LinearProgressIndicator(
+                minHeight: 3,
+                color: AppColors.evergreen,
+                backgroundColor: AppColors.evergreenTint,
+              ),
             Expanded(
               child: RefreshIndicator(
+                color: AppColors.evergreen,
+                backgroundColor: AppColors.ivory,
                 onRefresh: () async {
                   context.read<HistoryBloc>().add(const LoadWorkoutHistory());
                 },
@@ -219,45 +268,57 @@ class _HistorySummaryHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
       decoration: BoxDecoration(
-        color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+        color: AppColors.evergreen,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: colorScheme.primary.withValues(alpha: 0.25),
-        ),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _SummaryStat(
-              label: 'Sesiones',
-              value: '${state.sessions.length}',
-              textTheme: textTheme,
-              colorScheme: colorScheme,
-            ),
-          ),
-          Expanded(
-            child: _SummaryStat(
-              label: 'Pasos totales',
-              value: '${state.totalSteps}',
-              textTheme: textTheme,
-              colorScheme: colorScheme,
-            ),
-          ),
-          Expanded(
-            child: _SummaryStat(
-              label: 'Distancia',
-              value: '${state.totalDistanceKm.toStringAsFixed(2)} km',
-              textTheme: textTheme,
-              colorScheme: colorScheme,
-            ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.evergreenDeep.withValues(alpha: 0.16),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          children: [
+            Expanded(
+              child: _SummaryStat(
+                label: 'Sesiones',
+                value: '${state.sessions.length}',
+                textTheme: textTheme,
+              ),
+            ),
+            VerticalDivider(
+              width: 16,
+              thickness: 1,
+              color: AppColors.ivory.withValues(alpha: 0.18),
+            ),
+            Expanded(
+              child: _SummaryStat(
+                label: 'Pasos totales',
+                value: '${state.totalSteps}',
+                textTheme: textTheme,
+              ),
+            ),
+            VerticalDivider(
+              width: 16,
+              thickness: 1,
+              color: AppColors.ivory.withValues(alpha: 0.18),
+            ),
+            Expanded(
+              child: _SummaryStat(
+                label: 'Distancia',
+                value: '${state.totalDistanceKm.toStringAsFixed(2)} km',
+                textTheme: textTheme,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -267,32 +328,43 @@ class _SummaryStat extends StatelessWidget {
   final String label;
   final String value;
   final TextTheme textTheme;
-  final ColorScheme colorScheme;
 
   const _SummaryStat({
     required this.label,
     required this.value,
     required this.textTheme,
-    required this.colorScheme,
   });
 
   @override
   Widget build(BuildContext context) {
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Text(
-          value,
-          style: textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.bold,
-            color: colorScheme.onPrimaryContainer,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value,
+            maxLines: 1,
+            style: AppTheme.tabular(
+              textTheme.titleMedium?.copyWith(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ivory,
+                letterSpacing: -0.3,
+              ),
+            ),
           ),
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: 4),
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
           style: textTheme.labelSmall?.copyWith(
-            color: colorScheme.onPrimaryContainer.withValues(alpha: 0.8),
+            color: AppColors.ivory.withValues(alpha: 0.80),
+            fontWeight: FontWeight.w600,
           ),
         ),
       ],
@@ -305,38 +377,52 @@ class _HistoryEmptyView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        CircleAvatar(
-          radius: 36,
-          backgroundColor: colorScheme.surfaceContainerHighest,
-          child: Icon(
-            Icons.history_toggle_off,
-            size: 36,
-            color: colorScheme.onSurfaceVariant,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 28),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.outline),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: AppColors.evergreenTint,
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.evergreenBorder),
+            ),
+            child: const Icon(
+              Icons.history_toggle_off,
+              size: 34,
+              color: AppColors.evergreen,
+            ),
           ),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Aún no tienes sesiones guardadas',
-          textAlign: TextAlign.center,
-          style: textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.bold,
+          const SizedBox(height: 16),
+          Text(
+            'Aún no tienes sesiones guardadas',
+            textAlign: TextAlign.center,
+            style: textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+              color: AppColors.evergreen,
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Inicia un recorrido en el mapa GPS y al finalizarlo se guardará automáticamente aquí.',
-          textAlign: TextAlign.center,
-          style: textTheme.bodyMedium?.copyWith(
-            color: colorScheme.onSurfaceVariant,
+          const SizedBox(height: 8),
+          Text(
+            'Inicia un recorrido en el mapa GPS y al finalizarlo se guardará automáticamente aquí.',
+            textAlign: TextAlign.center,
+            style: textTheme.bodyMedium?.copyWith(
+              color: AppColors.evergreenMuted,
+              height: 1.4,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -352,43 +438,63 @@ class _HistoryErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.cloud_off_rounded,
-              size: 48,
-              color: colorScheme.error,
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'No se pudo cargar el historial',
-              textAlign: TextAlign.center,
-              style: textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppColors.flareTint,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: AppColors.flareBorder, width: 1.3),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: const BoxDecoration(
+                  color: AppColors.flare,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 30,
+                  color: AppColors.pureWhite,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
+              const SizedBox(height: 14),
+              Text(
+                'No se pudo cargar el historial',
+                textAlign: TextAlign.center,
+                style: textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.flareDeep,
+                ),
               ),
-            ),
-            const SizedBox(height: 18),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Reintentar'),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: textTheme.bodyMedium?.copyWith(
+                  color: AppColors.flareDeep,
+                ),
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: onRetry,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.flare,
+                  foregroundColor: AppColors.pureWhite,
+                ),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Reintentar'),
+              ),
+            ],
+          ),
         ),
       ),
     );

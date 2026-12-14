@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../domain/entities/workout_session.dart';
 
 /// Resultado devuelto al confirmar la edición de una sesión.
@@ -20,6 +24,7 @@ Future<WorkoutSessionEditResult?> showEditWorkoutSessionDialog(
 }) {
   return showDialog<WorkoutSessionEditResult>(
     context: context,
+    barrierColor: AppColors.evergreenDeep.withValues(alpha: 0.55),
     builder: (BuildContext dialogContext) {
       return EditWorkoutSessionDialog(session: session);
     },
@@ -69,6 +74,7 @@ class _EditWorkoutSessionDialogState extends State<EditWorkoutSessionDialog> {
   }
 
   void _submit() {
+    unawaited(HapticFeedback.mediumImpact());
     final String trimmed = _notesController.text.trim();
     Navigator.of(context).pop(
       WorkoutSessionEditResult(
@@ -80,16 +86,42 @@ class _EditWorkoutSessionDialogState extends State<EditWorkoutSessionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      backgroundColor: AppColors.ivory,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: AppColors.outline),
+      ),
       title: Row(
         children: [
-          Icon(Icons.edit_note_rounded, color: colorScheme.primary),
-          const SizedBox(width: 8),
-          const Text('Editar sesión'),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: AppColors.evergreenTint,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: AppColors.evergreenBorder),
+            ),
+            child: const Icon(
+              Icons.edit_note_rounded,
+              color: AppColors.evergreen,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Editar sesión',
+              style: textTheme.titleLarge?.copyWith(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: AppColors.evergreen,
+              ),
+            ),
+          ),
         ],
       ),
       content: SingleChildScrollView(
@@ -100,8 +132,8 @@ class _EditWorkoutSessionDialogState extends State<EditWorkoutSessionDialog> {
             Text(
               'Tipo de actividad',
               style: textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+                color: AppColors.evergreenMuted,
               ),
             ),
             const SizedBox(height: 10),
@@ -110,18 +142,38 @@ class _EditWorkoutSessionDialogState extends State<EditWorkoutSessionDialog> {
               runSpacing: 8,
               children: WorkoutActivityType.values.map((WorkoutActivityType type) {
                 final bool selected = _selectedType == type;
+                final bool isRunning = type == WorkoutActivityType.running;
+                final Color activeBg =
+                    isRunning ? AppColors.flare : AppColors.evergreen;
+                final Color activeFg =
+                    isRunning ? AppColors.pureWhite : AppColors.ivory;
+
                 return ChoiceChip(
                   key: Key('activity_type_chip_${type.name}'),
+                  showCheckmark: false,
+                  backgroundColor: AppColors.surfaceElevated,
+                  selectedColor: activeBg,
+                  side: BorderSide(
+                    color: selected ? activeBg : AppColors.outline,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                   avatar: Icon(
                     _iconForType(type),
                     size: 18,
-                    color: selected
-                        ? colorScheme.onSecondaryContainer
-                        : colorScheme.onSurfaceVariant,
+                    color: selected ? activeFg : AppColors.evergreen,
                   ),
-                  label: Text(type.label),
+                  label: Text(
+                    type.label,
+                    style: TextStyle(
+                      color: selected ? activeFg : AppColors.evergreen,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   selected: selected,
                   onSelected: (_) {
+                    unawaited(HapticFeedback.selectionClick());
                     setState(() {
                       _selectedType = type;
                     });
@@ -133,8 +185,8 @@ class _EditWorkoutSessionDialogState extends State<EditWorkoutSessionDialog> {
             Text(
               'Nota de la sesión',
               style: textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+                color: AppColors.evergreenMuted,
               ),
             ),
             const SizedBox(height: 8),
@@ -147,9 +199,21 @@ class _EditWorkoutSessionDialogState extends State<EditWorkoutSessionDialog> {
               decoration: InputDecoration(
                 hintText: 'Ej. Entrenamiento matutino con buen ritmo...',
                 filled: true,
-                fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                fillColor: AppColors.pureWhite,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: AppColors.outline),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: AppColors.outline),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(
+                    color: AppColors.evergreen,
+                    width: 1.8,
+                  ),
                 ),
               ),
             ),
@@ -159,11 +223,18 @@ class _EditWorkoutSessionDialogState extends State<EditWorkoutSessionDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(
+            foregroundColor: AppColors.evergreenMuted,
+          ),
           child: const Text('Cancelar'),
         ),
         FilledButton(
           key: const Key('save_session_edit_button'),
           onPressed: _submit,
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.evergreen,
+            foregroundColor: AppColors.ivory,
+          ),
           child: const Text('Guardar cambios'),
         ),
       ],
