@@ -65,14 +65,30 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
   /// Umbral superior de caminata / inferior de carrera (`13.5 m/s²`).
   static const double runningThreshold = 13.5;
 
-  /// Duración predeterminada de debounce (1.5 segundos, dentro del límite de 3 s).
-  static const Duration defaultDebounceDuration = Duration(milliseconds: 1500);
+  /// Duración predeterminada de debounce (1.2 segundos, dentro del límite de 3 s).
+  static const Duration defaultDebounceDuration = Duration(milliseconds: 1200);
 
   /// Límite máximo permitido por el reto para el debounce.
   static const Duration maxAllowedDebounceDuration = Duration(seconds: 3);
 
   /// Cantidad mínima de muestras consecutivas para confirmar cambio de estado.
   static const int defaultMinConsecutiveSamples = 3;
+
+  /// Ventana temporal (1 segundo) para medir la oscilación del acelerómetro
+  /// independientemente de la frecuencia real del sensor (15 Hz, 50 Hz o 100 Hz).
+  /// Así siempre abarca al menos 1 a 2 pasos completos incluso cuando los valores
+  /// brincan entre 7 y 13 m/s² al caminar.
+  static const Duration defaultOscillationWindowDuration =
+      Duration(milliseconds: 1000);
+  static const int _maxOscillationWindowSamples = 200;
+
+  /// Gravedad de referencia y factor de amplificación de la desviación estándar
+  /// en la ventana de 1 s:
+  /// - Reposo (~9.72-9.74, mano ~9.4-10.1): stdDev <= 0.30 -> < 10.5 (stationary)
+  /// - Caminando (oscilando 7-13 u 8-11): stdDev ~0.85-2.6 -> 10.7-12.5 (walking)
+  /// - Corriendo (12-28): media > 13.5 y/o stdDev >= 3.6 -> > 13.5 (running)
+  static const double _gravityReference = 9.81;
+  static const double _oscillationBoostFactor = 1.05;
 
   /// Umbral calibrado de impacto fuerte para detección de caídas sin caída libre
   /// previa (`> 34 m/s²` ≈ 3.5g). Evita falsos positivos al apoyar el teléfono.
@@ -114,9 +130,11 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
   /// Tiempo de enfriamiento para evitar alertas duplicadas por un mismo golpe.
   static const Duration defaultFallCooldown = Duration(seconds: 5);
 
-  /// Umbral de pico y separación mínima para conteo básico de pasos.
-  static const double _stepPeakThreshold = 11.2;
-  static const Duration _minStepInterval = Duration(milliseconds: 300);
+  /// Umbral mínimo de pico, margen dinámico sobre la media y separación mínima
+  /// para contar pasos tanto al caminar (7-13 m/s²) como al correr (12-28 m/s²).
+  static const double _stepPeakThreshold = 10.4;
+  static const double _stepDynamicMargin = 0.6;
+  static const Duration _minStepInterval = Duration(milliseconds: 250);
 
   final Stream<AccelerometerEvent> Function()? _accelerometerStreamFactory;
   final Duration samplingPeriod;
@@ -140,6 +158,9 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
 
   final ListQueue<double> _magnitudeWindow = ListQueue<double>();
   double _windowSum = 0.0;
+  final ListQueue<({DateTime timestamp, double magnitude})> _oscillationWindow =
+      ListQueue<({DateTime timestamp, double magnitude})>();
+  double _oscillationSum = 0.0;
 
   ActivityType _confirmedActivity = ActivityType.stationary;
   ActivityType? _candidateActivity;
@@ -251,12 +272,22 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
       );
     }
 
-    // 2. Clasificar magnitud suavizada y aplicar debounce (1.5 s + >= 3 muestras).
-    final ActivityType rawClass = classifyMagnitude(smoothedMagnitude);
+    // 2. Clasificar combinando promedio móvil (10 muestras) y desviación estándar
+    //    de los últimos 1.0 s (captura oscilación real de caminata 7-13 m/s² sin
+    //    saltar a carrera ni resetearse al bajar a 7-8 m/s²), aplicando debounce.
+    final double oscillationStdDev = _updateOscillationStdDev(
+      rawMagnitude,
+      timestamp,
+    );
+    final double effectiveMagnitude = max(
+      smoothedMagnitude,
+      _gravityReference + oscillationStdDev * _oscillationBoostFactor,
+    );
+    final ActivityType rawClass = classifyMagnitude(effectiveMagnitude);
     _updateConfirmedActivity(rawClass, timestamp);
 
-    // 3. Actualizar conteo de pasos mediante detección de picos en movimiento.
-    _updateStepCount(rawMagnitude, timestamp);
+    // 3. Actualizar conteo de pasos mediante detección de picos dinámicos.
+    _updateStepCount(rawMagnitude, smoothedMagnitude, timestamp);
 
     return StepData(
       stepCount: _stepCount,
@@ -274,6 +305,31 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
     }
 
     return _windowSum / _magnitudeWindow.length;
+  }
+
+  /// Mantiene una ventana temporal de 1.0 s y devuelve su desviación estándar
+  /// para medir de forma estable la oscilación del paso/brazo a cualquier tasa
+  /// de muestreo del dispositivo.
+  double _updateOscillationStdDev(double rawMagnitude, DateTime timestamp) {
+    _oscillationWindow.addLast((timestamp: timestamp, magnitude: rawMagnitude));
+    _oscillationSum += rawMagnitude;
+
+    while (_oscillationWindow.length > _maxOscillationWindowSamples ||
+        (_oscillationWindow.length > 1 &&
+            timestamp.difference(_oscillationWindow.first.timestamp) >
+                defaultOscillationWindowDuration)) {
+      _oscillationSum -= _oscillationWindow.removeFirst().magnitude;
+    }
+
+    if (_oscillationWindow.length < 2) return 0.0;
+
+    final double mean = _oscillationSum / _oscillationWindow.length;
+    double sumSquaredDiff = 0.0;
+    for (final entry in _oscillationWindow) {
+      final double diff = entry.magnitude - mean;
+      sumSquaredDiff += diff * diff;
+    }
+    return sqrt(sumSquaredDiff / _oscillationWindow.length);
   }
 
   void _updateConfirmedActivity(
@@ -309,14 +365,25 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
     _candidateFirstTimestamp = null;
   }
 
-  void _updateStepCount(double rawMagnitude, DateTime timestamp) {
+  void _updateStepCount(
+    double rawMagnitude,
+    double smoothedMagnitude,
+    DateTime timestamp,
+  ) {
     if (_confirmedActivity != ActivityType.walking &&
         _confirmedActivity != ActivityType.running) {
       _wasAboveStepThreshold = false;
       return;
     }
 
-    final bool isAbove = rawMagnitude >= _stepPeakThreshold;
+    // Al caminar (~9.8 m/s² de media), el umbral es 10.4 m/s².
+    // Al correr (valores 12-28 m/s²), el umbral sube dinámicamente con la media
+    // para seguir detectando picos aunque la señal no baje de 12 m/s².
+    final double dynamicThreshold = max(
+      _stepPeakThreshold,
+      smoothedMagnitude + _stepDynamicMargin,
+    );
+    final bool isAbove = rawMagnitude >= dynamicThreshold;
     if (isAbove && !_wasAboveStepThreshold) {
       final bool intervalElapsed = _lastStepTimestamp == null ||
           timestamp.difference(_lastStepTimestamp!) >= _minStepInterval;
@@ -441,6 +508,8 @@ class AccelerometerDataSourceImpl implements AccelerometerDataSource {
   void reset() {
     _magnitudeWindow.clear();
     _windowSum = 0.0;
+    _oscillationWindow.clear();
+    _oscillationSum = 0.0;
     _confirmedActivity = ActivityType.stationary;
     _resetCandidate();
     _stepCount = 0;

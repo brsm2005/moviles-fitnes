@@ -193,6 +193,80 @@ void main() {
       await sub.cancel();
       await controller.close();
     });
+
+    test('detecta caminata oscilatoria real (7-13), carrera (12-28) y reposo (9.72-9.74) incluso a 50 Hz', () {
+      final dataSource = AccelerometerDataSourceImpl();
+      var t = DateTime(2026, 1, 1, 8, 30, 0);
+
+      // 1. Reposo real en mesa (9.72 - 9.74 m/s²) y en mano (9.5 - 10.0) a 50 Hz.
+      StepData? latest;
+      for (int i = 0; i < 80; i++) {
+        t = t.add(const Duration(milliseconds: 20));
+        final double mag = i < 40
+            ? (i.isEven ? 9.72 : 9.74)
+            : (9.73 + (i % 4 - 1.5) * 0.14);
+        latest = dataSource.processEvent(AccelerometerEvent(0.0, mag, 0.0, t));
+      }
+      expect(latest!.activityType, ActivityType.stationary);
+      expect(latest.stepCount, 0);
+
+      // 2. Caminando suave (8-11) a 50 Hz (10 muestras = solo 200 ms, pero la
+      //    ventana de oscilación de 1.0 s mantiene estable el estado walking).
+      const List<double> gentleWalk = <double>[
+        9.7, 10.1, 10.6, 11.0, 10.8, 10.3, 9.7, 9.1, 8.6, 8.2,
+        8.0, 8.3, 8.8, 9.3, 9.8, 10.2, 10.7, 10.9, 10.4, 9.8,
+        9.2, 8.7, 8.2, 8.1, 8.5, 9.0, 9.5, 10.0, 10.5, 10.8,
+      ];
+      for (int i = 0; i < 120; i++) {
+        t = t.add(const Duration(milliseconds: 20));
+        final double mag = gentleWalk[i % gentleWalk.length];
+        latest = dataSource.processEvent(AccelerometerEvent(0.0, mag, 0.0, t));
+      }
+      expect(latest!.activityType, ActivityType.walking);
+      expect(latest.stepCount, greaterThan(0));
+
+      // 3. Caminando con saltos bruscos entre 7 y 13 m/s² a 50 Hz:
+      //    debe mantenerse en walking sin saltar falsamente a running.
+      const List<double> briskWalk = <double>[
+        7.0, 9.2, 11.8, 13.0, 11.5, 8.8, 7.2, 8.5, 10.9, 12.8,
+        12.0, 9.4, 7.5, 8.0, 10.5, 12.6, 13.0, 10.2, 7.8, 7.1,
+        9.6, 12.2, 12.9, 11.0, 8.4, 7.3, 8.9, 11.4, 12.7, 10.0,
+      ];
+      for (int i = 0; i < 120; i++) {
+        t = t.add(const Duration(milliseconds: 20));
+        final double mag = briskWalk[i % briskWalk.length];
+        latest = dataSource.processEvent(AccelerometerEvent(0.0, mag, 0.0, t));
+      }
+      expect(latest!.activityType, ActivityType.walking);
+      final int stepsAfterWalking = latest.stepCount;
+
+      // 4. Corriendo entre 12 y 28 m/s² a 50 Hz: debe clasificar como running,
+      //    seguir contando pasos aunque nunca baje de 12 y NO disparar caída falsa.
+      const List<double> runningCycle = <double>[
+        12.0, 14.5, 19.0, 25.0, 28.0, 23.0, 17.5, 13.5, 12.2, 13.0,
+        16.5, 22.0, 27.5, 24.0, 18.0, 14.0, 12.5, 15.0, 20.5, 26.0,
+      ];
+      bool falseFall = false;
+      for (int i = 0; i < 120; i++) {
+        t = t.add(const Duration(milliseconds: 20));
+        final double mag = runningCycle[i % runningCycle.length];
+        latest = dataSource.processEvent(AccelerometerEvent(0.0, mag, 0.0, t));
+        if (latest.activityType == ActivityType.fall) {
+          falseFall = true;
+        }
+      }
+      expect(falseFall, isFalse);
+      expect(latest!.activityType, ActivityType.running);
+      expect(latest.stepCount, greaterThan(stepsAfterWalking));
+
+      // 5. Regreso a reposo (9.72 - 9.74 m/s²) durante ~3 segundos -> stationary.
+      for (int i = 0; i < 150; i++) {
+        t = t.add(const Duration(milliseconds: 20));
+        final double mag = i.isEven ? 9.72 : 9.74;
+        latest = dataSource.processEvent(AccelerometerEvent(0.0, mag, 0.0, t));
+      }
+      expect(latest!.activityType, ActivityType.stationary);
+    });
   });
 
   group('AccelerometerDataSourceImpl - Detección de Caídas', () {
